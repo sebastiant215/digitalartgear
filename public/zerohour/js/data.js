@@ -94,52 +94,75 @@ export const TRAITS = {
   asthmatic: { label: 'Asthmatic', fx: { skill: { fitness: -1 }, items: { meds: 2 }, xp: 0.1 }, desc: '-1 Fitness, +2 meds, +10% XP' },
 };
 
-// Map categories. `osm` is used to classify OpenStreetMap tags.
+// Map categories. tier 1 = key landmarks (always shown), 2 = everyday businesses
+// (shown when zoomed in), 3 = homes (shown when zoomed in close).
 export const CATS = {
-  hospital:    { label: 'Hospital', icon: '🏥', color: '#ff5c5c' },
-  clinic:      { label: 'Clinic', icon: '⚕️', color: '#ff8a8a' },
-  pharmacy:    { label: 'Pharmacy', icon: '💊', color: '#7bd389' },
-  supermarket: { label: 'Supermarket', icon: '🛒', color: '#f2b134' },
-  convenience: { label: 'Corner store', icon: '🏪', color: '#f2cf6b' },
-  hardware:    { label: 'Hardware store', icon: '🔨', color: '#c49a6c' },
-  fuel:        { label: 'Gas station', icon: '⛽', color: '#e98b3a' },
-  police:      { label: 'Police station', icon: '🚓', color: '#5c9dff' },
-  fire:        { label: 'Fire station', icon: '🚒', color: '#ff7043' },
-  school:      { label: 'School', icon: '🏫', color: '#b48cff' },
-  bank:        { label: 'Bank', icon: '🏦', color: '#8fd3c7' },
-  worship:     { label: 'Place of worship', icon: '⛪', color: '#d7c7a0' },
-  park:        { label: 'Park', icon: '🌳', color: '#5fbf6a' },
-  stadium:     { label: 'Stadium / Arena', icon: '🏟️', color: '#9fb4c7' },
-  weapons:     { label: 'Outdoor & sports', icon: '🎯', color: '#c0c0c0' },
-  neighbor:    { label: 'Neighbor\'s house', icon: '🏡', color: '#e6d3a3' },
+  hospital:    { label: 'Hospital', icon: '🏥', color: '#ff5c5c', tier: 1 },
+  clinic:      { label: 'Clinic / doctor', icon: '⚕️', color: '#ff8a8a', tier: 1 },
+  pharmacy:    { label: 'Pharmacy', icon: '💊', color: '#7bd389', tier: 1 },
+  supermarket: { label: 'Supermarket', icon: '🛒', color: '#f2b134', tier: 1 },
+  convenience: { label: 'Corner store', icon: '🏪', color: '#f2cf6b', tier: 1 },
+  hardware:    { label: 'Hardware store', icon: '🔨', color: '#c49a6c', tier: 1 },
+  fuel:        { label: 'Gas station', icon: '⛽', color: '#e98b3a', tier: 1 },
+  police:      { label: 'Police station', icon: '🚓', color: '#5c9dff', tier: 1 },
+  fire:        { label: 'Fire station', icon: '🚒', color: '#ff7043', tier: 1 },
+  school:      { label: 'School', icon: '🏫', color: '#b48cff', tier: 1 },
+  bank:        { label: 'Bank', icon: '🏦', color: '#8fd3c7', tier: 1 },
+  worship:     { label: 'Place of worship', icon: '⛪', color: '#d7c7a0', tier: 1 },
+  park:        { label: 'Park', icon: '🌳', color: '#5fbf6a', tier: 1 },
+  stadium:     { label: 'Stadium / Arena', icon: '🏟️', color: '#9fb4c7', tier: 1 },
+  weapons:     { label: 'Outdoor & sports', icon: '🎯', color: '#c0c0c0', tier: 1 },
+  eatery:      { label: 'Restaurant / café', icon: '🍽️', color: '#e8a26a', tier: 2 },
+  store:       { label: 'Shop', icon: '🛍️', color: '#d9b8e8', tier: 2 },
+  office:      { label: 'Office', icon: '🏢', color: '#9aa7b5', tier: 2 },
+  hotel:       { label: 'Hotel', icon: '🏨', color: '#a3c4f3', tier: 2 },
+  civic:       { label: 'Public building', icon: '🏛️', color: '#cfc6a8', tier: 2 },
+  garage:      { label: 'Auto repair', icon: '🛠️', color: '#b59a7a', tier: 2 },
+  vet:         { label: 'Veterinary clinic', icon: '🐾', color: '#9fdcb0', tier: 2 },
+  house:       { label: 'Residence', icon: '🏘️', color: '#e6d3a3', tier: 3 },
+  neighbor:    { label: 'Neighbor\'s house', icon: '🏡', color: '#e6d3a3', tier: 1 },
 };
 
-export function classifyOSM(tags) {
-  const a = tags.amenity, s = tags.shop, l = tags.leisure;
-  if (a === 'hospital') return 'hospital';
-  if (a === 'clinic' || a === 'doctors') return 'clinic';
-  if (a === 'pharmacy' || s === 'chemist') return 'pharmacy';
-  if (s === 'supermarket') return 'supermarket';
-  if (s === 'convenience') return 'convenience';
-  if (s === 'hardware' || s === 'doityourself') return 'hardware';
+const EAT_A = new Set(['restaurant', 'cafe', 'fast_food', 'bar', 'pub', 'food_court', 'ice_cream', 'biergarten']);
+const EAT_S = new Set(['bakery', 'butcher', 'deli', 'greengrocer', 'alcohol', 'beverages', 'pastry', 'confectionery', 'seafood', 'cheese', 'coffee']);
+const CIVIC = new Set(['library', 'community_centre', 'townhall', 'post_office', 'courthouse', 'social_facility', 'arts_centre']);
+const RESID = new Set(['house', 'residential', 'apartments', 'detached', 'terrace', 'semidetached_house', 'bungalow', 'dormitory', 'farm']);
+
+export function classifyOSM(t) {
+  const a = t.amenity, s = t.shop, l = t.leisure, h = t.healthcare;
+  if (a === 'hospital' || h === 'hospital') return 'hospital';
+  if (a === 'clinic' || a === 'doctors' || a === 'dentist' || h === 'clinic' || h === 'doctor' || h === 'centre') return 'clinic';
+  if (a === 'pharmacy' || s === 'chemist' || h === 'pharmacy') return 'pharmacy';
+  if (s === 'supermarket' || s === 'wholesale') return 'supermarket';
+  if (s === 'convenience' || s === 'kiosk') return 'convenience';
+  if (s === 'hardware' || s === 'doityourself' || s === 'trade') return 'hardware';
   if (a === 'fuel') return 'fuel';
   if (a === 'police') return 'police';
   if (a === 'fire_station') return 'fire';
-  if (a === 'school' || a === 'university' || a === 'college') return 'school';
+  if (a === 'school' || a === 'university' || a === 'college' || a === 'kindergarten') return 'school';
   if (a === 'bank') return 'bank';
   if (a === 'place_of_worship') return 'worship';
-  if (l === 'park') return 'park';
+  if (l === 'park' || l === 'garden') return 'park';
   if (l === 'stadium' || l === 'sports_centre') return 'stadium';
-  if (s === 'weapons' || s === 'outdoor' || s === 'sports') return 'weapons';
+  if (s === 'weapons' || s === 'outdoor' || s === 'sports' || s === 'hunting') return 'weapons';
+  if (a === 'veterinary') return 'vet';
+  if (s === 'car_repair' || a === 'car_repair' || s === 'car_parts' || s === 'tyres' || s === 'car') return 'garage';
+  if (EAT_A.has(a) || EAT_S.has(s)) return 'eatery';
+  if (CIVIC.has(a)) return 'civic';
+  if (['hotel', 'motel', 'hostel', 'guest_house'].includes(t.tourism)) return 'hotel';
+  if (t.office) return 'office';
+  if (s) return 'store';
+  if (RESID.has(t.building) || (t['addr:housenumber'] && !a && !t.office && !t.tourism)) return 'house';
   return null;
 }
 
 // How many of each category to keep (nearest first).
 export const CAT_CAP = {
-  hospital: 2, clinic: 2, pharmacy: 3, supermarket: 3, convenience: 3, hardware: 2,
-  fuel: 3, police: 1, fire: 1, school: 3, bank: 2, worship: 2, park: 3, stadium: 1, weapons: 1,
+  hospital: 3, clinic: 3, pharmacy: 4, supermarket: 4, convenience: 4, hardware: 2,
+  fuel: 3, police: 2, fire: 2, school: 4, bank: 3, worship: 3, park: 4, stadium: 2, weapons: 2,
+  eatery: 24, store: 26, office: 12, hotel: 5, civic: 6, garage: 4, vet: 2, house: 70,
 };
-// Categories the game needs; synthesized if the real map has none nearby.
+// Categories the game needs. Searched further away if missing nearby.
 export const CAT_REQUIRED = ['hospital', 'pharmacy', 'supermarket', 'hardware', 'fuel', 'police', 'school', 'bank', 'park'];
 
 // Initial loot stock per category once the outbreak starts.
@@ -159,13 +182,35 @@ export const CAT_STOCK = {
   park:        { food: 3 },
   stadium:     { food: 6, meds: 3, materials: 4 },
   weapons:     { ammo: 26, materials: 4, food: 3 },
+  eatery:      { food: 9 },
+  store:       { materials: 3, food: 2, meds: 1 },
+  office:      { materials: 3, food: 2, meds: 1 },
+  hotel:       { food: 6, meds: 2, materials: 2 },
+  civic:       { food: 3, meds: 2, materials: 3 },
+  garage:      { materials: 9, fuel: 6 },
+  vet:         { meds: 6 },
+  house:       { food: 4, meds: 1, materials: 2 },
   neighbor:    { food: 5, meds: 1, materials: 2 },
 };
 // Danger multiplier for being at a place after the outbreak.
 export const CAT_DANGER = {
   hospital: 2.6, clinic: 1.6, pharmacy: 1.4, supermarket: 1.5, convenience: 1.0, hardware: 1.1,
   fuel: 1.0, police: 2.0, fire: 1.3, school: 1.6, bank: 0.9, worship: 1.2, park: 0.8, stadium: 1.8,
-  weapons: 1.2, neighbor: 0.7,
+  weapons: 1.2, eatery: 1.1, store: 1.0, office: 0.9, hotel: 1.4, civic: 1.1, garage: 1.0, vet: 1.0,
+  house: 0.7, neighbor: 0.7,
+};
+
+// Overpass selectors per required category (used for a wider search).
+export const CAT_QUERY = {
+  hospital: ['["amenity"="hospital"]', '["healthcare"="hospital"]'],
+  pharmacy: ['["amenity"="pharmacy"]', '["shop"="chemist"]'],
+  supermarket: ['["shop"="supermarket"]'],
+  hardware: ['["shop"~"^(hardware|doityourself)$"]'],
+  fuel: ['["amenity"="fuel"]'],
+  police: ['["amenity"="police"]'],
+  school: ['["amenity"~"^(school|college|university)$"]'],
+  bank: ['["amenity"="bank"]'],
+  park: ['["leisure"="park"]'],
 };
 
 export const RES = {
@@ -192,6 +237,11 @@ export const ACTIONS = {
   buy_materials: { label: 'Buy lumber & nails', icon: '🪵', at: ['hardware'], when: 'pre', dur: 40, cost: { money: 90 }, gain: { materials: 6 }, xp: 6 },
   buy_generator: { label: 'Buy a generator', icon: '🔌', at: ['hardware'], when: 'pre', dur: 50, cost: { money: 450 }, xp: 20, special: 'generator' },
   buy_fuel:      { label: 'Fill jerry cans', icon: '⛽', at: ['fuel'], when: 'pre', dur: 20, cost: { money: 45 }, gain: { fuel: 4 }, xp: 4 },
+  buy_takeout:   { label: 'Buy takeout & bottled water', icon: '🥡', at: ['eatery'], when: 'pre', dur: 30, cost: { money: 28 }, gain: { food: 2, morale: 4 }, xp: 3 },
+  buy_supplies:  { label: 'Buy batteries, tape & tools', icon: '🔋', at: ['store'], when: 'pre', dur: 30, cost: { money: 50 }, gain: { materials: 2, food: 1 }, xp: 4 },
+  buy_parts:     { label: 'Buy parts & spare fuel', icon: '🛠️', at: ['garage'], when: 'pre', dur: 40, cost: { money: 75 }, gain: { materials: 3, fuel: 2 }, xp: 5 },
+  buy_vetmeds:   { label: 'Buy antibiotics (vet)', icon: '🐾', at: ['vet'], when: 'pre', dur: 25, cost: { money: 55 }, gain: { meds: 2 }, xp: 5 },
+  knock:         { label: 'Knock on the door', icon: '🚪', at: ['house'], when: 'pre', dur: 15, xp: 6, special: 'knock' },
   buy_ammo:      { label: 'Buy ammunition', icon: '🔹', at: ['weapons'], when: 'pre', dur: 30, cost: { money: 110 }, gain: { ammo: 15 }, xp: 6 },
   withdraw:      { label: 'Withdraw savings', icon: '💵', at: ['bank'], when: 'pre', dur: 25, xp: 6, special: 'withdraw' },
   checkup:       { label: 'Get a check-up', icon: '🩹', at: ['clinic', 'hospital'], when: 'pre', dur: 50, cost: { money: 40 }, xp: 5, special: 'checkup' },
@@ -205,7 +255,7 @@ export const ACTIONS = {
   // ---- post-outbreak scavenging
   scavenge:      { label: 'Scavenge', icon: '🎒', at: '*', when: 'post', dur: 70, xp: 18, loot: true, risk: 1.0 },
   quick_loot:    { label: 'Quick grab (fast, loud)', icon: '💨', at: '*', when: 'post', dur: 25, xp: 10, loot: 0.45, risk: 1.6 },
-  survivors:     { label: 'Search for survivors', icon: '🧍', at: ['school', 'worship', 'stadium', 'hospital', 'police', 'fire'], when: 'post', dur: 60, xp: 20, special: 'survivors', risk: 1.2 },
+  survivors:     { label: 'Search for survivors', icon: '🧍', at: ['school', 'worship', 'stadium', 'hospital', 'police', 'fire', 'hotel', 'house', 'office', 'civic'], when: 'post', dur: 60, xp: 20, special: 'survivors', risk: 1.2 },
   forage:        { label: 'Forage & set snares', icon: '🌿', at: ['park'], when: 'post', dur: 90, xp: 12, special: 'forage', risk: 0.5 },
   evacuate:      { label: 'Board the evacuation', icon: '🚁', at: ['evac'], when: 'post', dur: 10, special: 'evacuate' },
   // ---- people

@@ -157,7 +157,7 @@ export function genNPCs(r, ch, pois, homePoiId, spawnPoiId) {
   // family
   const fam = r.pick(FAMILY_REL);
   let famPoi = fam.where === 'school' ? r.pick(byCat(['school'])) : fam.where === 'work'
-    ? r.pick(byCat(['supermarket', 'bank', 'hardware', 'clinic', 'pharmacy', 'fire']))
+    ? r.pick(byCat(['supermarket', 'bank', 'hardware', 'clinic', 'pharmacy', 'fire', 'office', 'eatery', 'store']))
     : r.pick(byCat([fam.where, 'worship', 'clinic', 'park']));
   famPoi ||= r.pick(pois);
   const famRole = fam.age[1] < 16 ? 'kid' : fam.rel === 'partner' ? r.pick(['fighter', 'builder', 'medic']) : fam.rel === 'little sister' ? 'scout' : 'cook';
@@ -168,7 +168,7 @@ export function genNPCs(r, ch, pois, homePoiId, spawnPoiId) {
   const spawn = pois.find((p) => p.id === spawnPoiId);
   if (spawn && spawn.id !== homePoiId) mk('coworker', [22, 60], spawn, r.pick(['fighter', 'scout', 'medic']));
   // strangers
-  const strangerSpots = r.shuffle(byCat(['worship', 'stadium', 'fire', 'police', 'convenience', 'park']));
+  const strangerSpots = r.shuffle(byCat(['worship', 'stadium', 'fire', 'police', 'convenience', 'park', 'eatery', 'hotel', 'house']));
   for (let i = 0; i < 2 && i < strangerSpots.length; i++) mk('stranger', [19, 70], strangerSpots[i], r.pick(['fighter', 'scout', 'builder', 'medic', 'cook']));
   return npcs;
 }
@@ -210,6 +210,14 @@ const PRE_STORIES = {
   stadium: ['Army trucks idle in the lot. Chain-link fencing goes up around the entrance.'],
   weapons: ['The owner checks IDs twice. The ammo shelf is half empty.'],
   neighbor: ['Lights on, curtains drawn. You hear the TV through the wall.'],
+  eatery: ['Half the tables are empty. The cook watches the news on a phone propped against the register.', 'Takeout only, says the sign. Staff wear gloves and won\'t touch the cash.'],
+  store: ['The clerk says the batteries and flashlights sold out this morning.', 'A handwritten sign: "Closing early — family emergency."'],
+  office: ['Lights on in an empty lobby. Half the staff called in sick.', 'A security guard dozes at the front desk with the radio on.'],
+  hotel: ['The lobby is full of stranded travelers arguing about cancelled flights.', 'A guest in room 4 hasn\'t come out since Tuesday. Housekeeping won\'t knock.'],
+  civic: ['A line of people waiting for answers nobody here has.', 'Flyers on the board: "Free flu checks". Someone has written "LIES" across them.'],
+  garage: ['A mechanic is siphoning fuel into cans "just in case".', 'Cars with smashed windshields wait in the lot. Nobody explains why.'],
+  vet: ['A dog won\'t stop howling in the back. The vet looks like she hasn\'t slept.'],
+  house: ['Curtains drawn. A car packed with suitcases sits in the driveway.', 'Kids\' bikes on the lawn. Someone is taping the windows from the inside.', 'The porch light is on in broad daylight. A dog barks behind the door.'],
 };
 const POST_STORIES = {
   hospital: ['Gurneys block the corridors. Something is moving behind every curtain.'],
@@ -228,6 +236,14 @@ const POST_STORIES = {
   stadium: ['Floodlights on. Fences and army trucks, but the soldiers are thinning out.'],
   weapons: ['Gun racks empty. Shells scattered across the floor.'],
   neighbor: ['The TV is still on next door. Nobody is laughing at it.'],
+  eatery: ['Chairs stacked against the door. The kitchen smells of rot and something worse.'],
+  store: ['Shelves knocked over. Someone took everything useful — almost.'],
+  office: ['Elevators stuck between floors. Something is pounding on the doors from inside.'],
+  hotel: ['Room doors hang open down every corridor. A suitcase blocks the stairwell.'],
+  civic: ['An emergency shelter that didn\'t hold. Cots, blankets, and silence.'],
+  garage: ['Tools scattered across the floor. A car on the lift, keys still in it.'],
+  vet: ['Empty cages, open doors. The animals got out. So did something else.'],
+  house: ['Front door kicked in. Family photos on the floor.', 'Boarded windows, but the back door is open. Too quiet.', 'A note on the door: "Gone to my sister\'s. Don\'t follow."'],
 };
 
 export function poiStory(runSeed, poi, apoc, post) {
@@ -239,6 +255,26 @@ export function poiStory(runSeed, poi, apoc, post) {
       : `Patient zero was admitted here: ${apoc.p0.name}, ${apoc.p0.age}, ${apoc.p0.job} who ${apoc.p0.how}. ` + txt;
   }
   return txt;
+}
+
+const RESIDENTS = ['an elderly couple', 'a young nurse fresh off a night shift', 'a father with two kids peeking behind him', 'a retired firefighter', 'a nervous college student', 'a woman with a bandaged hand', 'a man in a bathrobe holding a golf club'];
+const KNOCK_LINES = [
+  { t: 'They\'ve been listening to the police scanner all night. "Something is very wrong downtown," they say.', mood: -2 },
+  { t: 'They\'re packing the car to leave the city. They press a few cans of food into your hands. "Take care of yourself."', gift: { res: 'food', n: 2 }, mood: 4 },
+  { t: 'They only talk through the chain on the door. "We\'re not opening for anyone. Not anymore."', mood: -3 },
+  { t: 'They invite you in for coffee and tell you their cousin works at the hospital. "They\'re not letting anyone leave."', mood: 2 },
+  { t: 'They give you a spare first-aid kit. "Just in case. We bought three."', gift: { res: 'meds', n: 1 }, mood: 3 },
+  { t: 'Nobody answers. Through the window you see the TV on, a plate of food, an empty chair.', mood: -1 },
+];
+
+/** Meeting the people who live in a real house on the map. */
+export function knockStory(runSeed, poi) {
+  const r = new RNG(runSeed ^ hashId(poi.id) ^ 991);
+  const who = r.pick(RESIDENTS);
+  const l = r.pick(KNOCK_LINES);
+  const first = r.pick(FIRST);
+  const text = l.t.startsWith('Nobody') ? l.t : `${first}, ${who}, opens the door. ${l.t}`;
+  return { text, gift: l.gift, mood: l.mood || 0 };
 }
 
 function hashId(s) {

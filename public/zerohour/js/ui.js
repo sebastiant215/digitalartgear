@@ -5,7 +5,7 @@ import {
 import {
   isPost, placeById, placeActions, makeTask, enqueue, removeTask, moveTask, cancelCurrent, planETA,
   actionCost, actionDur, canAfford, costText, travelMins, xpNeed, skillCost, upgradeSkill, useMed,
-  threatEstimate, resolveEncounter, zombiesNear, sk,
+  threatEstimate, resolveEncounter, zombiesNear, sk, routeFor,
 } from './game.js';
 import { DAY, hhmm, dayOf, ROLES } from './lore.js';
 import { distM, reverseGeocode } from './world.js';
@@ -42,9 +42,10 @@ export class GameUI {
     $('#sheet-close').addEventListener('click', () => this.closeSheet());
     $('#activity').addEventListener('click', () => this.openSheet('plan'));
     $('#stats').addEventListener('click', () => this.openSheet('journal', null, 'me'));
-    $('#fab-me').addEventListener('click', () => this.app.map.center(this.s.player.lat, this.s.player.lng, 17));
-    $('#fab-home').addEventListener('click', () => this.app.map.center(this.s.home.lat, this.s.home.lng, 17));
-    $('#fab-fit').addEventListener('click', () => this.app.map.fit(this.s));
+    $('#fab-me').addEventListener('click', () => { this.app.map.setFollow(true); this.app.map.center(this.s.player.lat, this.s.player.lng, 17); });
+    $('#fab-layer').addEventListener('click', () => this.toastNow(this.app.map.cycleLayer(), 'info'));
+    $('#fab-home').addEventListener('click', () => { this.app.map.setFollow(false); this.app.map.center(this.s.home.lat, this.s.home.lng, 18); });
+    $('#fab-fit').addEventListener('click', () => { this.app.map.setFollow(false); this.app.map.fit(this.s); });
     $('#sheet-tabs').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-tab]'); if (!b || !this.sheet) return;
       this.sheet.tab = b.dataset.tab;
@@ -265,14 +266,15 @@ export class GameUI {
     const p = placeById(s, id);
     if (!p) return ['Unknown', ''];
     const c = CATS[p.cat] || {};
-    const d = distM(s.player, p);
+    const d = distM(s.player, p) < 20 ? 0 : routeFor(s, s.player, p).dist;
     const eta = travelMins(s, s.player, p);
     const post = isPost(s);
     const loreKey = (post ? 'post-' : 'pre-') + p.id;
     const story = s.lore.find((l) => l.key === loreKey) || s.lore.find((l) => l.key === 'pre-' + p.id);
     let h = `<div class="place-head"><div class="big">${c.icon || '📍'}</div><div><div class="place-meta">${esc(c.label)}${p.real === false && p.cat !== 'neighbor' ? ' · unmapped' : ''}</div>
       <div class="small">${esc(p.address || (p.cat === 'neighbor' ? 'Next door' : 'Looking up address…'))}</div>
-      <div class="place-meta">${s.player.loc === p.id ? '📍 You are here' : `${fmtDist(d * 1.3)} · ${fmtDur(eta)} ${s.player.travelMode === 'car' && s.player.vehicle ? 'by car' : 'on foot'}`}</div></div></div>`;
+      <div class="place-meta">${s.player.loc === p.id ? '📍 You are here' : `${fmtDist(d)} by street · ${fmtDur(eta)} ${s.player.travelMode === 'car' && s.player.vehicle ? 'by car' : 'on foot'}`}</div></div></div>`;
+    h += osmInfo(p);
     if (p.id === s.apoc.originId && (post || s.flags.knowsOutbreak)) h += `<div class="place-story bad">☣️ Ground zero of the ${esc(s.apoc.pathogen.name)}.</div>`;
     if (p.id === s.apoc.evacId && s.flags.knowsEvac) h += `<div class="place-story good">🚁 Evacuation point — Day 10, 12:00–14:00.</div>`;
     h += story ? `<div class="place-story">${esc(story.text)}</div>` : `<div class="place-story dim">You don't know much about this place yet. Look around to learn more.</div>`;
@@ -289,8 +291,9 @@ export class GameUI {
       h += '<div class="sec">People here</div>';
       for (const n of people) {
         h += `<div class="person"><div class="pa">${n.family ? '❤️' : n.neighbor ? '🏡' : '🧍'}</div><div class="pm"><b>${n.status === 'unmet' && !n.family && !n.neighbor ? 'Someone' : esc(n.name)}</b> <span class="dim">· ${esc(n.rel)}</span><div class="muted tiny">${n.status === 'unmet' ? 'Not met yet' : `Trust ${n.trust} · ${ROLES[n.role]?.label}`}</div></div></div>`;
-        h += this.actionRow({ id: 'talk', ...ACTIONS.talk }, p.id, { npc: n.id, label: `Talk to ${n.first}` });
-        h += this.actionRow({ id: 'recruit', ...ACTIONS.recruit }, p.id, { npc: n.id, label: n.family ? `Bring ${n.first} home` : `Ask ${n.first} to join` });
+        const who = n.status === 'unmet' && !n.family && !n.neighbor ? 'them' : n.first;
+        h += this.actionRow({ id: 'talk', ...ACTIONS.talk }, p.id, { npc: n.id, label: `Talk to ${who}` });
+        h += this.actionRow({ id: 'recruit', ...ACTIONS.recruit }, p.id, { npc: n.id, label: n.family ? `Bring ${n.first} home` : `Ask ${who} to join` });
       }
     }
     const objs = s.objectives.filter((o) => o.place === p.id && o.status === 'open' && !o.hidden);
@@ -387,7 +390,7 @@ export class GameUI {
 
   baseSheet() {
     const s = this.s, st = s.home.structs;
-    let h = `<div class="place-head"><div class="big">🏠</div><div><div class="small"><b>${esc(s.home.address)}</b></div><div class="place-meta">${s.player.loc === 'home' ? '📍 You are here' : `${fmtDist(distM(s.player, s.home) * 1.3)} · ${fmtDur(travelMins(s, s.player, s.home))} away`}</div></div></div>`;
+    let h = `<div class="place-head"><div class="big">🏠</div><div><div class="small"><b>${esc(s.home.address)}</b></div><div class="place-meta">${s.player.loc === 'home' ? '📍 You are here' : `${fmtDist(routeFor(s, s.player, s.home).dist)} by street · ${fmtDur(travelMins(s, s.player, s.home))} away`}</div></div></div>`;
     const th = threatEstimate(s);
     if (th) {
       h += `<div class="sec">Tonight (2 AM attack)</div><div class="threat"><div>Threat<b class="bad">~${th.strength}</b></div><div>Defense<b class="${th.defense >= th.strength ? 'good' : 'warn'}">${th.defense}</b></div><div>Barricades<b>${Math.round(st.barricade.hp)}%</b></div></div>`;
@@ -473,6 +476,22 @@ function stat(icon, val, pct, color, alert) {
 }
 function kvRow(label, v, color) {
   return `<span>${label}</span><div class="bar"><i style="width:${v}%;background:${color}"></i></div><b>${Math.round(v)}</b>`;
+}
+const INFO_LABEL = {
+  opening_hours: '🕒 Hours', phone: '📞 Phone', website: '🌐 Website', operator: '🏢 Operator', brand: '🏷️ Brand', cuisine: '🍴 Cuisine',
+  beds: '🛏️ Beds', emergency: '🚑 Emergency', 'building:levels': '🏗️ Floors', denomination: '⛪ Denomination', capacity: '👥 Capacity',
+  stars: '⭐ Stars', 'healthcare:speciality': '🩺 Speciality', description: 'ℹ️',
+};
+function osmInfo(p) {
+  if (!p.real || !p.info) return '';
+  const rows = Object.entries(INFO_LABEL).filter(([k]) => p.info[k]).slice(0, 6)
+    .map(([k, l]) => {
+      let v = String(p.info[k]).replace(/_/g, ' ').replace(/;/g, ', ');
+      if (k === 'website') v = v.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+      return `<div class="tiny"><span class="dim">${l}</span> ${esc(v.slice(0, 80))}</div>`;
+    });
+  const kind = p.info.building && p.cat === 'house' ? `<div class="tiny"><span class="dim">🏠 Building</span> ${esc(p.info.building.replace(/_/g, ' '))}</div>` : '';
+  return `<div class="osm-info">${rows.join('')}${kind}<div class="tiny dim">📍 ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} · OpenStreetMap ${esc(p.id)}</div></div>`;
 }
 function missingText(s, cost) {
   return Object.entries(cost).map(([k, v]) => {

@@ -8,7 +8,18 @@ export function store(key, val) {
   try {
     if (val === undefined) return JSON.parse(localStorage.getItem(key) || 'null');
     if (val === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(val));
+    else {
+      const json = JSON.stringify(val);
+      try {
+        localStorage.setItem(key, json);
+      } catch (quota) {
+        // The cached street network is the biggest item and can be re-downloaded:
+        // drop it so saves and the apocalypse record always fit.
+        if (key === 'zh.roads.v2') throw quota;
+        localStorage.removeItem('zh.roads.v2');
+        localStorage.setItem(key, json);
+      }
+    }
   } catch (e) {
     console.warn('storage unavailable', e);
     return null;

@@ -197,12 +197,22 @@ label.field input { min-height: 46px; padding: 0 12px; border-radius: 12px; bord
 .pin.evac { border-color: var(--green); box-shadow: 0 0 0 4px #6fd08c55, 0 0 18px #6fd08c; }
 .pin.dead { filter: grayscale(.7) brightness(.7); }
 .pin-label {
-  position: absolute; top: 36px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 10.5px; font-weight: 600;
-  padding: 1px 6px; border-radius: 6px; background: #000b; color: #fff; pointer-events: none; display: none;
+  position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 10.5px; font-weight: 600;
+  padding: 1px 6px; border-radius: 6px; background: #000c; color: #fff; pointer-events: none; display: none;
+  max-width: 150px; overflow: hidden; text-overflow: ellipsis;
 }
-.show-labels .pin-label { display: block; }
+/* Pin tiers: landmarks always; businesses from zoom 16; homes from zoom 17. */
+.pin.t2 { width: 28px; height: 28px; font-size: 14px; border-width: 1.5px; }
+.pin.t3 { width: 24px; height: 24px; font-size: 12px; border-width: 1.5px; background: #1a1712cc; }
+.leaflet-marker-icon.pinwrap.t2, .leaflet-marker-icon.pinwrap.t3 { display: none; }
+.z16 .leaflet-marker-icon.pinwrap.t2, .z17 .leaflet-marker-icon.pinwrap.t3 { display: block; }
+.z16 .pin.t1 .pin-label, .z16 .pin.obj .pin-label, .z18 .pin.t2 .pin-label, .z18 .pin.t3 .pin-label, .pin.evac .pin-label { display: block; }
 .pin.home { width: 42px; height: 42px; font-size: 22px; border-color: var(--amber); background: #2a1f08e6; }
-.pin.home .pin-label { display: block; top: 44px; }
+.pin.home .pin-label { display: block; }
+.osm-info { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); display: grid; gap: 2px; }
+.me-wrap { transition: transform .35s linear; }
+.leaflet-zoom-anim .me-wrap { transition: none; }
+.map-fab button.on { border-color: var(--blue); box-shadow: 0 0 0 2px #5ea8ff66, 0 2px 8px #0008; }
 .me {
   width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 4px solid var(--blue);
   box-shadow: 0 0 0 6px #5ea8ff44, 0 2px 8px #000; position: relative;

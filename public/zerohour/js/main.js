@@ -2,14 +2,16 @@
 import { RNG, newSeed } from './rng.js';
 import { ARCHETYPES, TRAITS, SKILLS, SKILL_KEYS, PRESETS, RES, LAST } from './data.js';
 import { genApocalypse, genCharacter, hhmm, dayOf, START_T } from './lore.js';
-import { getGPS, searchPlace, loadPlaces, reverseGeocode, offset, distM } from './world.js';
-import { createRun, step, score, placeById } from './game.js';
+import { getGPS, searchPlace, loadWorld, offlineWorld, loadRoads, reverseGeocode, offset, distM } from './world.js';
+import { Roads } from './roads.js';
+import { createRun, step, score, placeById, setRoads, getRoads } from './game.js';
 import { GameMap } from './map.js';
 import { GameUI } from './ui.js';
 import { esc, $, store, pips } from './util.js';
 
-const K_APOC = 'zh.apoc.v1';
-const K_SAVE = 'zh.save.v1';
+const K_APOC = 'zh.apoc.v2';
+const K_SAVE = 'zh.save.v2';
+const K_ROADS = 'zh.roads.v2';
 
 const app = {
   s: null, map: null, ui: null, timer: null, offline: false,
@@ -106,32 +108,69 @@ function locationScreen() {
   });
 }
 
-async function buildApocalypse(center, name) {
-  loading('Scanning satellite map for landmarks…');
-  try {
-    const { pois, offline } = await loadPlaces(center, (t) => loading(t));
-    let placeName = name;
-    if (!offline) {
-      try {
-        loading('Reading street names…');
-        const g = await reverseGeocode(center);
-        placeName = [g.area, g.city].filter(Boolean).join(', ') || name;
-      } catch { /* keep name */ }
+async function buildApocalypse(center, name, forceOffline = false) {
+  loading('Connecting to map servers…');
+  let world;
+  if (forceOffline) world = offlineWorld(center);
+  else {
+    try {
+      world = await loadWorld(center, (t) => loading(t));
+    } catch (e) {
+      console.error(e, e.details);
+      loading(null);
+      const pick = await choice('📡 No map connection',
+        `Couldn't reach the OpenStreetMap servers to load real places for this location.\n\n${(e.details || [e.message]).slice(-4).join('\n')}\n\nCheck your connection and try again. You can also play on a generated map (no real addresses).`,
+        [['retry', '↻ Try again', 'primary'], ['offline', 'Play on a generated map', ''], ['back', 'Back', 'ghost']]);
+      if (pick === 'retry') return buildApocalypse(center, name);
+      if (pick === 'offline') return buildApocalypse(center, name, true);
+      return;
     }
-    placeName ||= 'your city';
-    const seed = newSeed();
-    loading('Writing the end of the world…');
-    const apoc = genApocalypse(seed, center, placeName, pois);
-    const rec = { seed, center, placeName, pois, offline, apoc, deaths: [], lives: 0, created: Date.now() };
-    store(K_APOC, rec);
-    store(K_SAVE, null);
-    loading(null);
-    charScreen(rec);
-  } catch (e) {
-    console.error(e);
-    loading(null);
-    alert('Something went wrong building the map: ' + e.message);
   }
+  let placeName = name;
+  if (!world.offline) {
+    try {
+      loading('Reading street names…');
+      const g = await reverseGeocode(center);
+      placeName = [g.area, g.city].filter(Boolean).join(', ') || name;
+    } catch { /* keep name */ }
+  }
+  placeName ||= 'your city';
+  const seed = newSeed();
+  const st = world.stats;
+  loading(`Found ${st.places} places, ${st.homes} homes and ${st.streets.toLocaleString()} street points.\nWriting the end of the world…`);
+  const apoc = genApocalypse(seed, center, placeName, world.pois);
+  const rec = {
+    seed, center, placeName, pois: world.pois, houses: world.houses, roadR: world.roadR,
+    offline: world.offline, stats: st, apoc, deaths: [], lives: 0, created: Date.now(),
+  };
+  saveRoads(seed, world.roads);
+  store(K_APOC, rec);
+  store(K_SAVE, null);
+  await new Promise((r) => setTimeout(r, 700));
+  loading(null);
+  charScreen(rec);
+}
+
+function saveRoads(seed, raw) {
+  app.roads = raw ? { seed, raw } : null;
+  if (raw) store(K_ROADS, { seed, raw }); else store(K_ROADS, null);
+}
+
+/** Small choice dialog using the shared modal. Resolves with the chosen id. */
+function choice(title, text, buttons) {
+  return new Promise((resolve) => {
+    const m = $('#modal');
+    m.className = 'modal';
+    $('#modal-card').innerHTML = `<h3>${esc(title)}</h3><p class="small muted">${esc(text)}</p><div class="opts">${buttons.map(([id, label, cls]) => `<button class="btn block ${cls}" data-choice="${id}">${esc(label)}</button>`).join('')}</div>`;
+    const onClick = (e) => {
+      const b = e.target.closest('[data-choice]'); if (!b) return;
+      $('#modal-card').removeEventListener('click', onClick);
+      m.classList.add('hidden');
+      resolve(b.dataset.choice);
+    };
+    $('#modal-card').addEventListener('click', onClick);
+    m.classList.remove('hidden');
+  });
 }
 
 // =================================================================== character
@@ -201,14 +240,30 @@ function charScreen(rec) {
 }
 
 async function beginRun(rec, st) {
-  loading('Finding your home…');
+  loading('Moving you into your home…');
   const r = new RNG(st.runSeed).fork('home');
-  const pos = offset(rec.center, r.range(250, 850), r.range(0, Math.PI * 2));
-  let home = { ...pos, address: null, street: null, number: null };
-  if (!rec.offline) {
-    try { Object.assign(home, await reverseGeocode(pos)); } catch { /* offline */ }
+  const all = rec.houses || [];
+  const cands = all.filter((h) => h.dist > 150 && h.dist < 950);
+  let home, neighbor = null;
+  if (cands.length) {
+    const withNum = cands.filter((h) => h.address && h.number);
+    const pick = r.pick(withNum.length >= 5 ? withNum : cands);
+    home = { lat: pick.lat, lng: pick.lng, address: pick.address, street: pick.street, number: pick.number, osmId: pick.id, kind: pick.info?.building };
+    neighbor = all.filter((h) => h.id !== pick.id).map((h) => [distM(h, pick), h]).filter(([d]) => d < 150).sort((a, b) => a[0] - b[0])[0]?.[1] || null;
+  } else {
+    const pos = offset(rec.center, r.range(250, 850), r.range(0, Math.PI * 2));
+    home = { ...pos, address: null, street: null, number: null };
   }
-  if (!home.address || !home.street) {
+  if (!rec.offline && (!home.address || !home.number)) {
+    try {
+      const g = await reverseGeocode(home);
+      if (g.address) Object.assign(home, { address: g.address, street: g.street, number: g.number });
+    } catch { /* keep what we have */ }
+  }
+  if (!rec.offline && neighbor && !neighbor.address) {
+    try { const g = await reverseGeocode(neighbor); neighbor = { ...neighbor, address: g.address }; } catch { /* fine */ }
+  }
+  if (!home.address) {
     home.street = home.street || `${r.pick(LAST)} ${r.pick(['Street', 'Avenue', 'Lane', 'Road'])}`;
     home.number = String(r.int(12, 980));
     home.address = `${home.number} ${home.street}`;
@@ -218,7 +273,7 @@ async function beginRun(rec, st) {
     ch = genCharacter(new RNG(st.runSeed).fork('char'), { ...st.custom, traits: st.custom.traits.length === 2 ? st.custom.traits : ch.traits });
   }
   const s = createRun({
-    apoc: rec.apoc, apocPois: rec.pois, home, runSeed: st.runSeed, runNumber: rec.lives + 1,
+    apoc: rec.apoc, apocPois: rec.pois, houses: all, home, neighbor, runSeed: st.runSeed, runNumber: rec.lives + 1,
     custom: { character: ch, bonus: st.bonus }, echoes: rec.deaths,
   });
   store(K_SAVE, s);
@@ -237,7 +292,7 @@ function briefing(s, rec) {
       <div class="small"><b>${esc(s.char.name)}</b> · ${esc(ARCHETYPES[s.char.archetype].label)}</div>
       <div class="small muted" style="margin-top:4px">📍 You start at: <b>${esc(s.spawnId === 'home' ? 'home' : spawn.name)}</b></div>
       <div class="small muted">🏠 Safehouse: <b>${esc(s.home.address)}</b></div>
-      ${rec.offline ? '<div class="tiny warn" style="margin-top:6px">⚠️ Map data unavailable — places are generated. Satellite imagery needs a connection.</div>' : ''}
+      ${rec.offline ? '<div class="tiny warn" style="margin-top:6px">⚠️ Generated map — places are not real.</div>' : `<div class="tiny dim" style="margin-top:6px">🛰️ Real map: ${rec.stats?.places || rec.pois.length} places · ${rec.stats?.homes || 0} homes · ${rec.stats?.streets ? 'every street mapped' : 'no street data'}</div>`}
     </div>
     <div class="card"><div class="sec" style="margin-top:0">Objectives</div>${objs.map((o) => `<div class="brief-obj"><span class="ico">${o.icon}</span><div><b class="small">${esc(o.title)}</b> <span class="tiny dim">${o.kind}</span><div class="tiny muted">${esc(o.desc)}</div></div></div>`).join('')}</div>
     <div class="card small muted">
@@ -254,22 +309,40 @@ function briefing(s, rec) {
 }
 
 // =================================================================== game
-function startGame(s) {
+async function startGame(s) {
   const rec = store(K_APOC);
-  app.s = s;
   app.offline = !!rec?.offline;
+  await ensureRoads(rec);
+  app.s = s;
   show('scr-game');
   if (app.map) app.map.destroy();
   app.map = new GameMap($('#map'), s, { onPlace: (id) => app.ui.openSheet('place', id) });
   if (!app.ui) app.ui = new GameUI(app);
   app.ui.closeSheet();
   const note = $('#offline-note');
-  note.classList.toggle('hidden', !app.offline);
-  note.innerHTML = app.offline ? '<span class="chip">⚠️ Offline map — generated places</span>' : '';
+  const msg = app.offline ? '⚠️ Offline map — generated places' : !getRoads() ? '⚠️ Street data unavailable — straight-line travel' : '';
+  note.classList.toggle('hidden', !msg);
+  note.innerHTML = msg ? `<span class="chip">${msg}</span>` : '';
   app.map.update(s);
   app.ui.renderHUD();
   requestAnimationFrame(() => app.map.invalidate());
   loop();
+}
+
+async function ensureRoads(rec) {
+  setRoads(null);
+  if (!rec || rec.offline) return;
+  let raw = app.roads?.seed === rec.seed ? app.roads.raw : null;
+  if (!raw) { const saved = store(K_ROADS); if (saved?.seed === rec.seed) raw = saved.raw; }
+  if (!raw && rec.roadR) {
+    try {
+      loading('Re-mapping streets…');
+      raw = await loadRoads(rec.center, rec.roadR, (t) => loading(t));
+      saveRoads(rec.seed, raw);
+    } catch (e) { console.warn('roads unavailable', e); }
+    loading(null);
+  }
+  if (raw && raw.lat.length) { app.roads = { seed: rec.seed, raw }; setRoads(new Roads(raw)); }
 }
 
 function loop() {

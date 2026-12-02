@@ -6,18 +6,31 @@ import {
 } from './data.js';
 import {
   DAY, START_T, at, hhmm, dayOf, genCharacter, genNPCs, neighborPoi, poiStory,
-  journalEntry, encounterText, echoNote, ROLES,
+  journalEntry, encounterText, echoNote, knockStory, ROLES,
 } from './lore.js';
 import { distM, offset } from './world.js';
+import { cumulative, pointAt, metersFast } from './roads.js';
 
-const STREET_FACTOR = 1.3;
+const STREET_FACTOR = 1.3; // only used when no street network is loaded
+
+// The street network lives outside the saved state (it is large).
+let ROADS = null;
+export function setRoads(r) { ROADS = r; }
+export function getRoads() { return ROADS; }
 
 // ======================================================= creation
 
-export function createRun({ apoc, apocPois, home, runSeed, runNumber, custom, echoes }) {
+export function createRun({ apoc, apocPois, houses = [], home, neighbor, runSeed, runNumber, custom, echoes }) {
   const r = new RNG(runSeed);
-  const npoi = neighborPoi(home);
-  const pois = [...apocPois.map((p) => ({ ...p })), npoi];
+  const npoi = neighbor
+    ? { ...neighbor, id: 'home-n', cat: 'neighbor', name: `Neighbor · ${neighbor.address ? neighbor.address.split(',')[0] : 'next door'}` }
+    : neighborPoi(home);
+  const homeIds = new Set([home.osmId, neighbor?.id].filter(Boolean));
+  const pois = [
+    ...apocPois.map((p) => ({ ...p })),
+    ...houses.filter((h) => !homeIds.has(h.id)).map((h) => ({ ...h })),
+    npoi,
+  ];
   const ch = custom?.character || genCharacter(r.fork('char'), custom);
   const arch = ARCHETYPES[ch.archetype];
 
@@ -274,8 +287,19 @@ export function travelSpeed(s) {
   if (p.energy < 15) v *= 0.7;
   return v;
 }
+const drivingNow = (s) => s.player.travelMode === 'car' && s.player.vehicle && (!isPost(s) || s.inv.fuel > 0);
+
+/** Route along real streets (or a straight line if no street data). */
+export function routeFor(s, from, to) {
+  if (ROADS) {
+    const r = ROADS.route(from, to, drivingNow(s));
+    if (r) return r;
+  }
+  return { pts: [[from.lat, from.lng], [to.lat, to.lng]], dist: distM(from, to) * STREET_FACTOR, straight: true };
+}
 export function travelMins(s, from, to) {
-  const d = distM(from, to) * STREET_FACTOR;
+  if (distM(from, to) < 20) return 0;
+  const d = routeFor(s, from, to).dist;
   return d < 20 ? 0 : Math.ceil(d / travelSpeed(s));
 }
 
@@ -317,7 +341,11 @@ export function makeTask(s, act, place, extra = {}) {
   const a = ACTIONS[act];
   const pl = placeById(s, place);
   let label = a.label;
-  if (extra.npc) { const n = s.npcs.find((x) => x.id === extra.npc); label = `${a.label === 'Talk' ? 'Talk to' : a.label + ':'} ${n?.first}`; }
+  if (extra.npc) {
+    const n = s.npcs.find((x) => x.id === extra.npc);
+    const who = n && n.status === 'unmet' && !n.family && !n.neighbor ? 'a stranger' : n?.first;
+    label = `${a.label === 'Talk' ? 'Talk to' : a.label + ':'} ${who}`;
+  }
   if (extra.struct) label = `Build ${STRUCTS[extra.struct].label} L${s.home.structs[extra.struct].lvl + 1}`;
   return { id: s.nextTaskId++, act, place, label, icon: a.icon, placeName: pl?.name || '', ...extra };
 }
@@ -523,8 +551,10 @@ function runTask(s) {
   if (c.phase === 'travel') {
     c.travelDone++;
     const f = Math.min(1, c.travelDone / c.travelTotal);
-    p.lat = c.from.lat + (c.to.lat - c.from.lat) * f;
-    p.lng = c.from.lng + (c.to.lng - c.from.lng) * f;
+    const pt = pointAt(c.path, c.cum, f * c.cum[c.cum.length - 1], c.seg);
+    c.seg = pt.seg;
+    p.lat = pt.lat;
+    p.lng = pt.lng;
     if (isPost(s) && p.travelMode === 'car' && p.vehicle) {
       c.fuelM = (c.fuelM || 0) + travelSpeed(s);
       if (c.fuelM > 4000 && s.inv.fuel > 0) { s.inv.fuel--; c.fuelM = 0; }
@@ -559,11 +589,13 @@ function beginTask(s, c) {
   }
   const pl = placeById(s, c.place);
   if (!pl) { s.cur = null; return; }
-  const mins = s.player.loc === c.place ? 0 : travelMins(s, s.player, pl);
+  const route = s.player.loc === c.place || distM(s.player, pl) < 20 ? null : routeFor(s, s.player, pl);
+  const mins = route ? Math.ceil(route.dist / travelSpeed(s)) : 0;
   if (mins > 0) {
     c.phase = 'travel';
-    c.from = { lat: s.player.lat, lng: s.player.lng };
-    c.to = { lat: pl.lat, lng: pl.lng };
+    c.path = route.pts.map(([a, b]) => [+a.toFixed(6), +b.toFixed(6)]);
+    c.cum = cumulative(c.path);
+    c.seg = 0;
     c.travelTotal = mins; c.travelDone = 0;
     s.player.loc = null;
     s.player.sleeping = false;
@@ -635,6 +667,14 @@ function finishTask(s, c) {
     }
     case 'workout': s.player.energy = Math.max(0, s.player.energy - 15); changeMorale(s, 3); msg = 'A good sweat.'; break;
     case 'explore': msg = explore(s, pl); break;
+    case 'knock': {
+      const k = knockStory(s.run.seed, pl);
+      addLore(s, `🚪 ${pl.name}`, k.text, 'place', 'knock-' + pl.id);
+      if (k.gift) { s.inv[k.gift.res] += k.gift.n; }
+      changeMorale(s, k.mood);
+      msg = k.text;
+      break;
+    }
     case 'survivors': msg = survivors(s, pl); break;
     case 'forage': { const f = r.int(1, 3) + Math.floor(sk(s, 'scavenging') / 3); s.inv.food += f; msg = `Foraged ${f} food.`; break; }
     case 'evacuate': return win(s);
@@ -950,17 +990,27 @@ function killNear(s, n) {
 function scatterNear(s) {
   const r = R(s);
   for (const z of s.zombies) {
-    if (distM(z, s.player) < 120) Object.assign(z, offset(s.player, r.range(180, 320), r.range(0, Math.PI * 2)));
+    if (distM(z, s.player) < 120) {
+      Object.assign(z, offset(s.player, r.range(180, 320), r.range(0, Math.PI * 2)));
+      z.off = 1;
+    }
   }
 }
 
-// ---- zombies (visible on the map)
+// ---- zombies (visible on the map). With street data they walk the roads.
+
+function placeZombie(z) {
+  if (!ROADS) return z;
+  const i = ROADS.nearest(z);
+  if (i >= 0) { z.n = i; z.m = -1; z.f = 0; z.p = -1; z.off = 0; z.lat = ROADS.lat[i]; z.lng = ROADS.lng[i]; }
+  return z;
+}
 
 function spawnAround(s, c, n, r0, r1) {
   const r = R(s);
   for (let i = 0; i < n; i++) {
     const p = offset(c, r.range(r0, r1), r.range(0, Math.PI * 2));
-    s.zombies.push({ lat: p.lat, lng: p.lng, h: r.range(0, Math.PI * 2) });
+    s.zombies.push(placeZombie({ lat: p.lat, lng: p.lng, h: r.range(0, Math.PI * 2) }));
   }
 }
 
@@ -972,6 +1022,52 @@ function spawnZombies(s, initial) {
     // keep the immediate surroundings of the player calmer for fairness
     s.zombies = s.zombies.filter((z) => distM(z, s.player) > 160);
   }
+}
+
+function nextNode(z, chase, p, r) {
+  const nb = ROADS.neighbors(z.n);
+  if (!nb.length) return -1;
+  if (chase) {
+    let best = -1, bd = Infinity;
+    for (const v of nb) {
+      const d = metersFast(ROADS.lat[v], ROADS.lng[v], p.lat, p.lng) + r.range(0, 15);
+      if (d < bd) { bd = d; best = v; }
+    }
+    return best;
+  }
+  const fwd = nb.length > 1 ? nb.filter((v) => v !== z.p) : nb;
+  return r.pick(fwd);
+}
+
+function moveZombie(z, speed, chase, dToPlayer, p, r) {
+  if (!ROADS) {
+    if (chase) z.h = Math.atan2((p.lng - z.lng) * Math.cos((p.lat * Math.PI) / 180), p.lat - z.lat);
+    else z.h += r.range(-0.6, 0.6);
+    const np = offset(z, speed, z.h);
+    z.lat = np.lat; z.lng = np.lng;
+    return;
+  }
+  // Close enough to lunge: leave the road and go straight for the player.
+  if (chase && dToPlayer < 70) {
+    const h = Math.atan2((p.lng - z.lng) * Math.cos((p.lat * Math.PI) / 180), p.lat - z.lat);
+    const np = offset(z, Math.min(speed, dToPlayer), h);
+    z.lat = np.lat; z.lng = np.lng; z.off = 1;
+    return;
+  }
+  if (z.off || z.n == null || z.n >= ROADS.n) placeZombie(z);
+  let left = speed, guard = 0;
+  while (left > 0 && guard++ < 20) {
+    if (z.m == null || z.m < 0) z.m = nextNode(z, chase, p, r);
+    if (z.m < 0) break;
+    const L = metersFast(ROADS.lat[z.n], ROADS.lng[z.n], ROADS.lat[z.m], ROADS.lng[z.m]) || 1;
+    const remain = L * (1 - z.f);
+    if (left >= remain) { left -= remain; z.p = z.n; z.n = z.m; z.m = -1; z.f = 0; }
+    else { z.f += left / L; left = 0; }
+  }
+  if (z.m >= 0) {
+    z.lat = ROADS.lat[z.n] + (ROADS.lat[z.m] - ROADS.lat[z.n]) * z.f;
+    z.lng = ROADS.lng[z.n] + (ROADS.lng[z.m] - ROADS.lng[z.n]) * z.f;
+  } else { z.lat = ROADS.lat[z.n]; z.lng = ROADS.lng[z.n]; }
 }
 
 const ZCAP = 260;
@@ -991,16 +1087,9 @@ function zombiesStep(s) {
   const outside = p.loc !== 'home';
   for (const z of s.zombies) {
     const d = outside && Math.abs(z.lat - p.lat) < 0.005 ? distM(z, p) : 9999;
-    let speed = 22;
-    if (d < 320) {
-      z.h = Math.atan2((p.lng - z.lng) * Math.cos((p.lat * Math.PI) / 180), p.lat - z.lat);
-      speed = 34;
-      if (isNight(s.t)) speed = 44;
-    } else {
-      z.h += r.range(-0.6, 0.6);
-    }
-    const np = offset(z, speed, z.h);
-    z.lat = np.lat; z.lng = np.lng;
+    const chase = d < 320;
+    const speed = chase ? (isNight(s.t) ? 44 : 34) : 22;
+    moveZombie(z, speed, chase, d, p, r);
   }
 }
 
