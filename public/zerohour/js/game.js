@@ -6,10 +6,12 @@ import {
 } from './data.js';
 import {
   DAY, START_T, at, hhmm, dayOf, genCharacter, genNPCs, neighborPoi, poiStory,
-  journalEntry, encounterText, echoNote, knockStory, ROLES,
+  journalEntry, encounterText, echoNote, knockStory, localFirst, ROLES,
 } from './lore.js';
 import { distM, offset } from './world.js';
 import { cumulative, pointAt, metersFast } from './roads.js';
+import { money } from './util.js';
+import { morning, directorTick } from './director.js';
 
 const STREET_FACTOR = 1.3; // only used when no street network is loaded
 
@@ -20,7 +22,7 @@ export function getRoads() { return ROADS; }
 
 // ======================================================= creation
 
-export function createRun({ apoc, apocPois, houses = [], home, neighbor, runSeed, runNumber, custom, echoes }) {
+export function createRun({ apoc, apocPois, houses = [], home, neighbor, runSeed, runNumber, custom, echoes, profile }) {
   const r = new RNG(runSeed);
   const npoi = neighbor
     ? { ...neighbor, id: 'home-n', cat: 'neighbor', name: `Neighbor · ${neighbor.address ? neighbor.address.split(',')[0] : 'next door'}` }
@@ -97,6 +99,10 @@ export function createRun({ apoc, apocPois, houses = [], home, neighbor, runSeed
   const fam = s.npcs.find((n) => n.family);
   if (fam) addLore(s, `${fam.first} (${fam.rel})`, fam.story, 'npc');
   log(s, spawnPoi ? `You start the day at ${spawnPoi.name}.` : 'You wake up at home.', 'info');
+  s.profile = profile ? { city: profile.city, country: profile.country, media: profile.media, policeName: profile.policeName, military: profile.military } : {};
+  s.flags.power = 1;
+  morning(s);
+  s.events = s.events.filter((e) => !/new objectives/.test(e.title)); // the briefing already lists them
   return s;
 }
 
@@ -187,6 +193,8 @@ export function log(s, text, kind = 'info') {
 }
 function toast(s, text, kind = 'info') { s.toasts.push({ text, kind }); }
 function event(s, ev) { s.events.push(ev); }
+export function gameEvent(s, ev) { event(s, ev); }
+export function addLoreEntry(s, title, text) { addLore(s, title, text, 'news'); }
 function addLore(s, title, text, kind = 'place', key = null) {
   if (key && s.lore.some((l) => l.key === key)) return false;
   s.lore.unshift({ t: s.t, title, text, kind, key });
@@ -255,7 +263,7 @@ function pay(s, cost) {
   }
 }
 export function costText(cost) {
-  return Object.entries(cost).map(([k, v]) => (k === 'money' ? `$${v}` : `${v} ${RES[k]?.icon || k}`)).join(' ');
+  return Object.entries(cost).map(([k, v]) => (k === 'money' ? money(v) : `${v} ${RES[k]?.icon || k}`)).join(' ');
 }
 
 export function actionDur(s, actId, task) {
@@ -282,7 +290,7 @@ export function actionDur(s, actId, task) {
 
 export function travelSpeed(s) {
   const p = s.player;
-  if (p.travelMode === 'car' && p.vehicle && (!isPost(s) || s.inv.fuel > 0)) return isPost(s) ? 260 : 420;
+  if (p.travelMode === 'car' && p.vehicle && (!isPost(s) || s.inv.fuel > 0)) return (isPost(s) ? 260 : 420) * (s.t < (s.flags.roadblockUntil || 0) ? 0.55 : 1);
   let v = 72 * (1 + sk(s, 'fitness') * 0.06);
   if (p.energy < 15) v *= 0.7;
   return v;
@@ -418,7 +426,8 @@ function scheduled(s) {
     const n = s.apoc.news[s.newsIdx++];
     handleNews(s, n);
   }
-  if (tod === 7 * 60) dailyMorning(s);
+  if (tod === 7 * 60) { dailyMorning(s); morning(s); }
+  directorTick(s);
   if (tod === 8 * 60 || tod === 13 * 60 || tod === 19 * 60) meal(s, tod === 13 * 60);
   if (tod === 2 * 60 && isPost(s) && s.t - s.apoc.outbreakT > 240) nightAttack(s);
   if (tod === 0 && s.t > START_T) dayEnd(s, day - 1);
@@ -454,6 +463,7 @@ function revealEvac(s) {
 
 function outbreak(s, n) {
   s.flags.outbreak = true;
+  s.flags.power = Math.min(s.flags.power ?? 1, 0.85);
   const lost = s.player.money;
   s.player.money = 0;
   // fail objectives that had to be done before Zero Hour
@@ -471,7 +481,7 @@ function outbreak(s, n) {
   const where = s.player.loc === 'home' ? 'You are at the safehouse.' : 'You are not at home. Get back — now.';
   event(s, {
     kind: 'outbreak', title: '☣️ ZERO HOUR',
-    text: `${n.text}\n\n${where}${lost ? ` Your $${lost} is worthless now.` : ''}${before !== s.queue.length ? ' Some plans no longer make sense and were dropped.' : ''}`,
+    text: `${n.text}\n\n${where}${lost ? ` Your ${money(lost)} is worthless now.` : ''}${before !== s.queue.length ? ' Some plans no longer make sense and were dropped.' : ''}`,
   });
   log(s, 'ZERO HOUR. The outbreak has begun.', 'bad');
   changeMorale(s, -15);
@@ -480,7 +490,7 @@ function outbreak(s, n) {
 function dailyMorning(s) {
   const st = s.home.structs;
   if (st.water.lvl) { s.inv.food += st.water.lvl; log(s, `Rain barrels & garden: +${st.water.lvl} food.`, 'good'); }
-  if (isPost(s)) changeMorale(s, -5);
+  if (isPost(s)) { changeMorale(s, -5); s.flags.power = Math.max(0.05, (s.flags.power ?? 1) - 0.2); }
   for (const id of s.allies) {
     const n = s.npcs.find((x) => x.id === id);
     if (n?.role === 'cook') changeMorale(s, 6);
@@ -610,6 +620,8 @@ function arrive(s, c) {
   s.player.lat = pl.lat; s.player.lng = pl.lng;
   s.player.loc = c.place;
   if (c.place !== 'home') s.day.places.push(pl.name);
+  s.counts['visit@' + c.place] = (s.counts['visit@' + c.place] || 0) + 1;
+  checkObjectives(s);
   startWork(s, c);
 }
 
@@ -654,7 +666,7 @@ function finishTask(s, c) {
     case 'generator': s.home.structs.generator.lvl = 1; msg = 'Generator loaded in. Install it at home — it is ready to run.'; break;
     case 'withdraw': {
       const amt = Math.round((ARCHETYPES[s.char.archetype].money * 0.7 + 120) / 10) * 10;
-      s.player.money += amt; s.flags.withdrawDay = dayOf(s.t); msg = `Withdrew $${amt}.`; break;
+      s.player.money += amt; s.flags.withdrawDay = dayOf(s.t); msg = `Withdrew ${money(amt)}.`; break;
     }
     case 'checkup': s.player.health = Math.min(100, s.player.health + 15); changeMorale(s, 4); msg = 'Patched up and reassured. +15 health.'; break;
     case 'investigate': msg = investigate(s, pl); break;
@@ -713,6 +725,7 @@ function finishTask(s, c) {
   const k = c.act;
   s.counts[k] = (s.counts[k] || 0) + 1;
   s.counts[k + '@' + c.place] = (s.counts[k + '@' + c.place] || 0) + 1;
+  s.counts['visit@' + c.place] = (s.counts['visit@' + c.place] || 0) + 1;
   log(s, `${a.icon} ${c.label}${pl && c.place !== 'home' ? ' at ' + pl.name : ''}${msg ? ' — ' + msg : '.'}`, 'done');
   if (msg && msg.length > 70) event(s, { kind: 'info', title: `${a.icon} ${c.label}`, text: msg });
   else if (msg) toast(s, `${a.icon} ${msg}`, 'good');
@@ -776,7 +789,7 @@ function explore(s, pl) {
   let extra = '';
   if (npcsHere.length) extra = ` You notice ${npcsHere.map((n) => n.first).join(' and ')} here.`;
   const r = R(s);
-  if (isNew && !post && r.chance(0.35)) { const m = r.int(5, 30); s.player.money += m; extra += ` Found $${m} on the ground.`; }
+  if (isNew && !post && r.chance(0.35)) { const m = r.int(5, 30); s.player.money += m; extra += ` Found ${money(m)} on the ground.`; }
   if (post) {
     const e = findEcho(s, pl);
     if (e) extra += ' ' + e;
@@ -789,7 +802,7 @@ function survivors(s, pl) {
   const chance = 0.3 + sk(s, 'charisma') * 0.04 + sk(s, 'scavenging') * 0.02 - Math.max(0, (s.t - s.apoc.outbreakT) / DAY) * 0.03;
   if (r.chance(chance) && s.allies.length < 5) {
     const roles = Object.keys(ROLES).filter((k) => k !== 'kid');
-    const first = ['Dana', 'Luis', 'Kemi', 'Pavel', 'Rin', 'Tom', 'Asha', 'Mo'][r.int(0, 7)];
+    const first = localFirst(r);
     const n = {
       id: 'n' + s.npcs.length, name: first + ' (survivor)', first, age: r.int(17, 66), rel: 'survivor', job: 'survivor', poiId: 'home',
       role: r.pick(roles), secret: 'has seen things they won\'t talk about', status: 'ally', trust: 2,
@@ -901,6 +914,8 @@ function riskCheck(s, mult) {
   base *= 0.6 + Math.min(6, zombiesNear(s, p, 250)) * 0.3;
   if (isNight(s.t)) base *= 1.6 * (1 - traitFx(s, 'nightStealth'));
   base *= 1 - sk(s, 'stealth') * 0.05;
+  base *= s.apoc.intensity || 1;
+  if (s.t < (s.flags.rainUntil || 0)) base *= 0.65;
   if (s.cur?.phase === 'travel' && p.travelMode === 'car' && p.vehicle && s.inv.fuel > 0) base *= 0.6;
   if (R(s).chance(Math.min(base, 0.06))) {
     const r = R(s);
@@ -1076,7 +1091,7 @@ function zombiesStep(s) {
   const days = (s.t - s.apoc.outbreakT) / DAY;
   if (s.t % 60 === 0 && s.zombies.length < ZCAP) {
     const origin = placeById(s, s.apoc.originId);
-    const n = Math.round(5 + days * 3);
+    const n = Math.round((5 + days * 3) * (s.apoc.intensity || 1));
     for (let i = 0; i < n; i++) {
       const base = s.zombies.length && r.chance(0.7) ? r.pick(s.zombies) : origin;
       spawnAround(s, base, 1, 30, 300 + days * 150);
@@ -1193,7 +1208,11 @@ export function objectiveDone(s, o) {
     case 'met': { const n = s.npcs.find((x) => x.id === c.npc); return n && n.status !== 'unmet' && n.status !== 'dead'; }
     case 'have': return s.inv[c.res] >= c.n;
     case 'struct': return s.home.structs[c.key].lvl >= c.lvl;
-    case 'act': return (s.counts[c.act + '@' + c.place] || 0) > 0;
+    case 'act': return (s.counts[c.act + '@' + c.place] || 0) > (c.base0 || 0);
+    case 'visit': return (s.counts['visit@' + c.place] || 0) > (c.base0 || 0) && (!c.money || s.player.money >= c.money);
+    case 'talked': { const n = s.npcs.find((x) => x.id === c.npc); return !!n && (n.trust || 0) > (c.base0 || 0); }
+    case 'kills': return s.stats.kills >= (c.base || 0) + c.n;
+    case 'hp': return s.home.structs.barricade.hp >= c.n;
     case 'count': return (s.counts[c.key] || 0) >= c.n;
     case 'flag': return !!s.flags[c.flag];
   }
@@ -1214,7 +1233,12 @@ function completeObjective(s, o) {
   if (rw.morale) changeMorale(s, rw.morale);
   for (const [k, v] of Object.entries(rw.items || {})) s.inv[k] += v;
   for (const [k, v] of Object.entries(rw.skill || {})) s.player.skills[k] = Math.min(SKILL_MAX, s.player.skills[k] + v);
+  if (o.check.type === 'visit' && o.check.money) s.player.money -= o.check.money;
+  if (rw.money && !isPost(s)) s.player.money += rw.money;
+  if (rw.flag) { s.flags[rw.flag] = true; if (rw.flag === 'knowsEvac') revealEvac(s); }
+  if (o.lore) addLore(s, o.lore[0], o.lore[1], 'secret');
   const parts = [];
+  if (rw.money && !isPost(s)) parts.push('+' + money(rw.money));
   if (rw.xp) parts.push(`+${rw.xp} XP`);
   for (const [k, v] of Object.entries(rw.items || {})) parts.push(`+${v} ${RES[k].icon}`);
   for (const [k, v] of Object.entries(rw.skill || {})) parts.push(`+${v} ${k}`);

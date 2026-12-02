@@ -313,7 +313,14 @@ export const STRUCTS = {
   },
 };
 
+export const COUNTRIES = [
+  ['', 'Any country'], ['co', 'Colombia'], ['us', 'United States'], ['mx', 'Mexico'], ['es', 'Spain'], ['ar', 'Argentina'], ['cl', 'Chile'],
+  ['pe', 'Peru'], ['ec', 'Ecuador'], ['ve', 'Venezuela'], ['br', 'Brazil'], ['gb', 'United Kingdom'], ['ca', 'Canada'], ['fr', 'France'],
+  ['de', 'Germany'], ['it', 'Italy'], ['pt', 'Portugal'], ['kr', 'South Korea'], ['jp', 'Japan'], ['au', 'Australia'], ['in', 'India'],
+];
+
 export const PRESETS = [
+  { name: 'Armenia, Quindío, Colombia', lat: 4.5339, lng: -75.6811, featured: true, note: 'Full 3D isometric city · living traffic & people' },
   { name: 'Times Square, New York', lat: 40.758, lng: -73.9855 },
   { name: 'Downtown Los Angeles', lat: 34.0459, lng: -118.2508 },
   { name: 'Wicker Park, Chicago', lat: 41.9088, lng: -87.6796 },

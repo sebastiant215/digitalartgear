@@ -33,10 +33,14 @@ export function hhmm(t) {
 export function dayOf(t) { return Math.floor(t / DAY) + 1; }
 export function at(day, h, m = 0) { return (day - 1) * DAY + h * 60 + m; }
 
-function personName(r) { return `${r.pick(FIRST)} ${r.pick(LAST)}`; }
+// Name pool for the current city (set from city research).
+let POOL = { first: FIRST, last: LAST, towns: HOMETOWNS };
+export function setLocale(pool) { POOL = pool?.first ? pool : { first: FIRST, last: LAST, towns: HOMETOWNS }; }
+export function localFirst(r) { return r.pick(POOL.first); }
+function personName(r) { return `${r.pick(POOL.first)} ${r.pick(POOL.last)}`; }
 
 /** Same seed + same place => identical apocalypse. */
-export function genApocalypse(seed, center, placeName, pois) {
+export function genApocalypse(seed, center, placeName, pois, prof = {}) {
   const r = new RNG(seed);
   const pathogen = {
     name: `${r.pick(PATHO_A)} ${r.pick(PATHO_B)}`,
@@ -55,24 +59,27 @@ export function genApocalypse(seed, center, placeName, pois) {
   const stadium = pois.find((p) => p.cat === 'stadium') || evac;
   const n1 = r.int(4, 9);
 
+  const src = prof.media ? `${prof.media}: ` : '';
+  const army = prof.military || 'National Guard';
+  const cops = prof.policeName || 'Police';
   const news = [
-    { t: at(1, 7, 40), title: 'Unexplained fever cases', text: `${n1} people have been admitted to ${origin.name} with an unexplained fever. Hospital officials say there is "no cause for public concern."` },
+    { t: at(1, 7, 40), title: 'Unexplained fever cases', text: `${src}${n1} people have been admitted to ${origin.name} with an unexplained fever. Hospital officials say there is "no cause for public concern."` },
     { t: at(1, 19, 0), title: `"${pathogen.name}"`, text: `Social media has a name for it now: the ${pathogen.name}. A leaked photo from ${origin.name} shows a patient restrained to a bed with zip ties.` },
     { t: at(2, 9, 15), title: 'Health team arrives', text: `A federal health team has arrived in ${city}. The pathogen is being tracked as ${pathogen.code}. Symptoms: ${pathogen.symptoms}.` },
-    { t: at(2, 21, 30), title: 'Violent incidents', text: `Police report several violent assaults within a mile of ${origin.name}. Witnesses describe attackers who "didn't stop when they were hit."` },
+    { t: at(2, 21, 30), title: 'Violent incidents', text: `${src}${cops[0].toUpperCase() + cops.slice(1)} report several violent assaults within a mile of ${origin.name}. Witnesses describe attackers who "didn't stop when they were hit."` },
     { t: at(3, 8, 0), title: 'Panic buying', text: 'Shelves are emptying across town. Expect prices to jump and stock to run short at every store.', effect: 'prices' },
     { t: at(3, 12, 30), title: 'Banks freeze withdrawals', text: 'After a run on cash machines, banks have frozen withdrawals "until further notice".', effect: 'banks' },
-    { t: at(3, 21, 0), title: 'Curfew', text: `A dusk-to-dawn curfew is in effect. National Guard trucks were seen staging at ${stadium.name}.` },
+    { t: at(3, 21, 0), title: 'Curfew', text: `${src}A dusk-to-dawn curfew is in effect. ${army[0].toUpperCase() + army.slice(1)} trucks were seen staging at ${stadium.name}.` },
     { t: outbreakT, title: 'ZERO HOUR', text: `It happens all at once. Sirens from ${origin.name}, then everywhere. The sick are not sick anymore. They are hunting.`, effect: 'outbreak' },
     { t: at(5, 10, 0), title: 'Emergency broadcast', text: 'A looping message: "Stay indoors. Do not approach the infected. Await instructions."' },
-    { t: at(7, 8, 0), title: 'Evacuation announced', text: `Military evacuation from ${evac.name} on Day 10 at 12:00. Helicopters will hold until 14:00. Anyone not there will be left behind.`, effect: 'evac' },
+    { t: at(7, 8, 0), title: 'Evacuation announced', text: `${army[0].toUpperCase() + army.slice(1)} will evacuate civilians from ${evac.name} on Day 10 at 12:00. Helicopters will hold until 14:00. Anyone not there will be left behind.`, effect: 'evac' },
     { t: at(9, 18, 0), title: 'Last call', text: `Repeat: evacuation from ${evac.name}, tomorrow 12:00. This is the last broadcast.` },
   ];
   return {
     seed, center, placeName: city, pathogen, p0,
     originId: origin.id, evacId: evac.id, policeId: police?.id || null,
     outbreakT, evacT: at(10, 12, 0), evacEnd: at(10, 14, 0),
-    news,
+    news, intensity: prof.intensity || 1, response: prof.response || 1, quakeZone: !!prof.quakeZone, rainy: !!prof.rainy,
   };
 }
 
@@ -125,7 +132,7 @@ export function genCharacter(r, custom = null) {
   const traits = custom?.traits?.length ? custom.traits : r.pickN(Object.keys(TRAITS), 2);
   const name = (custom?.name || '').trim() || personName(r);
   const age = custom?.age || (archKey === 'student' ? r.int(18, 24) : r.int(24, 58));
-  const home = r.pick(HOMETOWNS);
+  const home = r.pick(POOL.towns);
   const years = r.int(1, 14);
   const regret = r.pick(REGRETS);
   const quirk = r.pick(QUIRKS);
@@ -142,7 +149,7 @@ export function genNPCs(r, ch, pois, homePoiId, spawnPoiId) {
   const used = new Set();
   const mk = (rel, ageRange, poi, role, extra = {}) => {
     let name = personName(r);
-    if (/daughter|son|sister|mother|grandfather/.test(rel)) name = `${r.pick(FIRST)} ${ch.name.split(' ').slice(-1)[0]}`;
+    if (/daughter|son|sister|mother|grandfather/.test(rel)) name = `${r.pick(POOL.first)} ${ch.name.split(' ').slice(-1)[0]}`;
     const n = {
       id: 'n' + npcs.length, name, first: name.split(' ')[0], age: r.int(ageRange[0], ageRange[1]), rel,
       job: rel === 'daughter' || rel === 'son' || rel === 'little sister' ? 'student' : r.pick(NPC_JOBS),
@@ -272,7 +279,7 @@ export function knockStory(runSeed, poi) {
   const r = new RNG(runSeed ^ hashId(poi.id) ^ 991);
   const who = r.pick(RESIDENTS);
   const l = r.pick(KNOCK_LINES);
-  const first = r.pick(FIRST);
+  const first = r.pick(POOL.first);
   const text = l.t.startsWith('Nobody') ? l.t : `${first}, ${who}, opens the door. ${l.t}`;
   return { text, gift: l.gift, mood: l.mood || 0 };
 }

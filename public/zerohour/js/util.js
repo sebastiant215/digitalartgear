@@ -41,3 +41,23 @@ export function pips(n, max = 10) {
   for (let i = 0; i < max; i++) h += `<i class="${i < n ? 'on' : ''}"></i>`;
   return h + '</span>';
 }
+
+// Money is stored in USD internally and shown in the local currency.
+let CUR = { code: 'USD', rate: 1, locale: 'en-US' };
+export function setCurrency(prof) {
+  CUR = prof?.currency ? { code: prof.currency, rate: prof.rate || 1, locale: prof.locale || 'en-US' } : { code: 'USD', rate: 1, locale: 'en-US' };
+}
+export function money(usd) {
+  let v = usd * CUR.rate;
+  if (CUR.rate >= 100) v = Math.round(v / 500) * 500;
+  try {
+    return new Intl.NumberFormat(CUR.locale, { style: 'currency', currency: CUR.code, maximumFractionDigits: 0 }).format(v);
+  } catch { return 'USD ' + Math.round(v); }
+}
+/** Compact form for the HUD (e.g. "$2.4 M"). */
+export function moneyShort(usd) {
+  const v = usd * CUR.rate;
+  try {
+    return new Intl.NumberFormat(CUR.locale, { style: 'currency', currency: CUR.code, notation: 'compact', maximumFractionDigits: 1 }).format(v);
+  } catch { return String(Math.round(v)); }
+}

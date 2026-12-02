@@ -9,7 +9,7 @@ import {
 } from './game.js';
 import { DAY, hhmm, dayOf, ROLES } from './lore.js';
 import { distM, reverseGeocode } from './world.js';
-import { esc, $, $$, fmtDur, fmtDist, pips } from './util.js';
+import { esc, $, $$, fmtDur, fmtDist, pips, money, moneyShort, store } from './util.js';
 
 const SPEEDS = [
   { v: 0, label: '⏸' }, { v: 1, label: '1×' }, { v: 4, label: '4×' }, { v: 15, label: '15×' }, { v: 40, label: '40×' },
@@ -40,6 +40,17 @@ export class GameUI {
       if (this.sheet?.type === n) this.closeSheet(); else this.openSheet(n);
     });
     $('#sheet-close').addEventListener('click', () => this.closeSheet());
+    this.objCollapsed = !!store('zh.objhud');
+    $('#obj-hud').addEventListener('click', (e) => {
+      const it = e.target.closest('[data-obj]');
+      if (it) {
+        const o = this.s.objectives.find((x) => x.id === it.dataset.obj);
+        if (o?.place) { const p = placeById(this.s, o.place); this.app.map.setFollow(false); this.app.map.center(p.lat, p.lng, 17.5); this.openSheet('place', o.place); }
+        else this.openSheet('goals');
+        return;
+      }
+      if (e.target.closest('.oh-head')) { this.objCollapsed = !this.objCollapsed; store('zh.objhud', this.objCollapsed || null); this.renderObjHud(true); }
+    });
     $('#activity').addEventListener('click', () => this.openSheet('plan'));
     $('#stats').addEventListener('click', () => this.openSheet('journal', null, 'me'));
     $('#fab-me').addEventListener('click', () => { this.app.map.setFollow(true); this.app.map.center(this.s.player.lat, this.s.player.lng, 17); });
@@ -98,7 +109,7 @@ export class GameUI {
       b.classList.toggle('on', v === 0 ? s.paused : !s.paused && s.speed === v);
     });
     const money = post ? `<div class="stat"><div class="sv"><span class="si">🪵</span>${s.inv.materials}</div><div class="bar"><i style="width:0"></i></div></div>`
-      : `<div class="stat"><div class="sv"><span class="si">💵</span>${p.money}</div><div class="bar"><i style="width:0"></i></div></div>`;
+      : `<div class="stat"><div class="sv"><span class="si">💵</span>${moneyShort(p.money)}</div><div class="bar"><i style="width:0"></i></div></div>`;
     const html =
       stat('❤️', Math.round(p.health), p.health, 'var(--hp)', p.health < 30 || p.infectedT != null) +
       stat('⚡', Math.round(p.energy), p.energy, 'var(--en)', p.energy < 15) +
@@ -113,6 +124,33 @@ export class GameUI {
     setBadge($('#nav [data-nav="goals"]'), newGoals || '');
     $$('#nav button').forEach((b) => b.classList.toggle('on', this.sheet?.type === b.dataset.nav));
     this.renderActivity();
+    this.renderObjHud();
+  }
+
+  renderObjHud(force = false) {
+    const s = this.s;
+    const open = s.objectives.filter((o) => o.status === 'open' && !o.hidden);
+    const main = open.filter((o) => o.kind === 'main');
+    const daily = open.filter((o) => o.kind === 'daily');
+    const side = open.filter((o) => o.kind === 'side');
+    const due = (o) => {
+      if (typeof o.deadline !== 'number') return o.deadline === 'outbreak' && !isPost(s) ? '⏳' : '';
+      const left = o.deadline - s.t;
+      return left < 0 ? '' : left < 180 ? `${Math.max(1, Math.round(left / 60))}h` : left < DAY ? 'today' : `D${dayOf(o.deadline)}`;
+    };
+    const item = (o, cls) => `<button class="oh-item ${cls}" data-obj="${o.id}"><i>${o.icon}</i><b>${esc(o.title)}</b>${due(o) ? `<em>${due(o)}</em>` : ''}</button>`;
+    let list = '';
+    const more = Math.max(0, main.length - 2) + Math.max(0, daily.length - 2) + Math.max(0, side.length - 1);
+    if (main.length) list += '<div class="oh-sec">Main</div>' + main.slice(0, 2).map((o) => item(o, 'main')).join('');
+    if (daily.length) list += `<div class="oh-sec">Day ${dayOf(s.t)}</div>` + daily.slice(0, 2).map((o) => item(o, 'daily')).join('');
+    if (side.length) list += '<div class="oh-sec">Optional</div>' + side.slice(0, 1).map((o) => item(o, 'side')).join('');
+    if (more) list += `<button class="oh-item side" data-obj=""><i>＋</i><b>${more} more</b></button>`;
+    const html = `<button class="oh-head"><span>🎯</span><span>Objectives ${main.length + daily.length + side.length}</span><span>${this.objCollapsed ? '▸' : '▾'}</span></button><div class="oh-list">${list || '<div class="oh-sec">All done</div>'}</div>`;
+    const el = $('#obj-hud');
+    if (!force && html === this._objHTML) return;
+    this._objHTML = html;
+    el.innerHTML = html;
+    el.classList.toggle('collapsed', this.objCollapsed);
   }
 
   renderActivity() {
@@ -346,7 +384,7 @@ export class GameUI {
       if (p.infectedT != null) h += `<div class="place-story bad">🩸 Infected ${fmtDur(s.t - p.infectedT)} ago. Treat at the safehouse (${Math.max(1, 3 - Math.floor(sk(s, 'medicine') / 3) - s.home.structs.infirmary.lvl)} meds) before 48 h.</div>`;
       if (s.flags.hunger) h += '<div class="place-story bad">🥫 Starving — find food.</div>';
       h += '<div class="sec">Inventory</div>' + invHTML(s);
-      if (!isPost(s)) h += `<div class="small" style="margin-top:6px">💵 $${p.money}${s.flags.prices ? ' · <span class="warn">prices +50%</span>' : ''}</div>`;
+      if (!isPost(s)) h += `<div class="small" style="margin-top:6px">💵 ${money(p.money)}${s.flags.prices ? ' · <span class="warn">prices +50%</span>' : ''}</div>`;
       h += `<div style="margin-top:8px"><button class="btn small block" data-do="usemed" ${s.inv.meds ? '' : 'disabled'}>💊 Use a med now (+${10 + sk(s, 'medicine') * 2} health)</button></div>`;
       h += '<div class="sec">Traits</div><div class="chips">' + ch.traits.map((t) => `<span class="chip">${esc(TRAITS[t].label)} · <span class="dim">${esc(TRAITS[t].desc)}</span></span>`).join('') + '</div>';
       h += `<div class="sec">Backstory</div><p class="story">${esc(ch.story)}</p>`;
@@ -422,11 +460,13 @@ export class GameUI {
     const row = (o) => {
       const p = o.place ? placeById(s, o.place) : null;
       const st = o.status === 'done' ? '✅' : o.status === 'failed' ? '❌' : '⬜';
-      const dl = o.deadline === 'outbreak' ? ' · ⏳ before Zero Hour' : typeof o.deadline === 'number' ? ` · ⏳ by Day ${dayOf(o.deadline)}` : '';
+      const dl = o.deadline === 'outbreak' ? ' · ⏳ before Zero Hour' : typeof o.deadline === 'number' ? ` · ⏳ by Day ${dayOf(o.deadline)} ${hhmm(o.deadline)}` : '';
       return `<button class="goal ${o.status}" data-do="goal" data-place="${o.place || ''}"><span class="gi">${o.icon}</span><span class="gm"><b>${esc(o.title)}</b><p>${esc(o.desc)}</p><p class="tiny">${p ? '📍 ' + esc(p.name) : ''}${dl}</p></span><span class="gs">${st}</span></button>`;
     };
     const vis = s.objectives.filter((o) => !o.hidden);
     let h = '<div class="sec">Main</div>' + vis.filter((o) => o.kind === 'main').map(row).join('');
+    const daily = vis.filter((o) => o.kind === 'daily');
+    if (daily.length) h += '<div class="sec">Daily — from your story and the city</div>' + daily.slice().reverse().map(row).join('');
     h += '<div class="sec">Side</div>' + vis.filter((o) => o.kind === 'side').map(row).join('');
     if (s.objectives.some((o) => o.hidden)) h += '<div class="tiny dim" style="margin-top:8px">More objectives will appear as the situation develops.</div>';
     return h;
@@ -497,7 +537,7 @@ function missingText(s, cost) {
   return Object.entries(cost).map(([k, v]) => {
     const have = k === 'money' ? s.player.money : s.inv[k] || 0;
     if (have >= v) return null;
-    return k === 'money' ? `$${v - have} more` : `${v - have} more ${RES[k].icon}`;
+    return k === 'money' ? `${money(v - have)} more` : `${v - have} more ${RES[k].icon}`;
   }).filter(Boolean).join(', ');
 }
 function moraleIcon(m) { return m >= 70 ? '🙂' : m >= 40 ? '😐' : m >= 20 ? '😟' : '😩'; }

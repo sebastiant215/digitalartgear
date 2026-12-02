@@ -1,13 +1,17 @@
 // App flow: title → location → character → briefing → game → end → retry.
 import { RNG, newSeed } from './rng.js';
-import { ARCHETYPES, TRAITS, SKILLS, SKILL_KEYS, PRESETS, RES, LAST } from './data.js';
-import { genApocalypse, genCharacter, hhmm, dayOf, START_T } from './lore.js';
-import { getGPS, searchPlace, loadWorld, offlineWorld, loadRoads, reverseGeocode, offset, distM } from './world.js';
+import { ARCHETYPES, TRAITS, SKILLS, SKILL_KEYS, PRESETS, COUNTRIES, RES, LAST } from './data.js';
+import { researchCity, basicProfile, NAME_POOLS } from './research.js';
+import { GameMap3D, loadMapLibre, webglAvailable, makeLamps } from './map3d.js';
+import { CityLife } from './city.js';
+import { parseBuildings, infillBuildings } from './buildings.js';
+import { genApocalypse, genCharacter, hhmm, dayOf, START_T, setLocale } from './lore.js';
+import { getGPS, searchPlace, loadWorld, offlineWorld, loadRoads, loadBuildingFootprints, reverseGeocode, offset, distM } from './world.js';
 import { Roads } from './roads.js';
 import { createRun, step, score, placeById, setRoads, getRoads } from './game.js';
 import { GameMap } from './map.js';
 import { GameUI } from './ui.js';
-import { esc, $, store, pips } from './util.js';
+import { esc, $, store, pips, money as fmtMoney, setCurrency } from './util.js';
 
 const K_APOC = 'zh.apoc.v2';
 const K_SAVE = 'zh.save.v2';
@@ -65,10 +69,10 @@ function locationScreen() {
     <h2>Where does it begin?</h2>
     <p class="sub">Pick a real place. The satellite map, streets and landmarks around it become your world.</p>
     <button class="btn primary block" id="l-gps">📍 Use my current location</button>
-    <form class="search-row" id="l-form"><input id="l-q" type="search" placeholder="Search an address or city…" autocomplete="off" enterkeyhint="search"><button class="btn" type="submit">🔍</button></form>
+    <form class="search-row" id="l-form"><select class="cc" id="l-cc" aria-label="Country">${COUNTRIES.map(([c, n]) => `<option value="${c}">${esc(n)}</option>`).join('')}</select><input id="l-q" type="search" placeholder="City or address…" autocomplete="off" enterkeyhint="search"><button class="btn" type="submit">🔍</button></form>
     <div class="list" id="l-results"></div>
     <div class="sec">Or start in</div>
-    <div class="list">${PRESETS.map((p, i) => `<button class="list-item" data-preset="${i}"><span class="li-icon">🏙️</span><span class="li-main"><span class="li-title">${esc(p.name)}</span></span><span class="dim">›</span></button>`).join('')}</div>
+    <div class="list">${PRESETS.map((p, i) => `<button class="list-item ${p.featured ? 'featured' : ''}" data-preset="${i}"><span class="li-icon">${p.featured ? '🏙️' : '🌆'}</span><span class="li-main"><span class="li-title">${esc(p.name)}</span>${p.note ? `<div class="li-sub warn">${esc(p.note)}</div>` : ''}</span><span class="dim">›</span></button>`).join('')}</div>
     <button class="btn ghost block" id="l-back">← Back</button>
   </div>`;
   show('scr-loc');
@@ -90,7 +94,7 @@ function locationScreen() {
     $('#l-q').blur();
     $('#l-results').innerHTML = '<div class="muted small">Searching…</div>';
     try {
-      const res = await searchPlace(q);
+      const res = await searchPlace(q, $('#l-cc').value);
       $('#l-results').innerHTML = res.length ? res.map((r, i) => `<button class="list-item" data-res="${i}"><span class="li-icon">📍</span><span class="li-main"><span class="li-title">${esc(r.name.split(',')[0])}</span><div class="li-sub">${esc(r.name)}</div></span></button>`).join('') : '<div class="muted small">No results.</div>';
       $('#l-results').onclick = (ev) => {
         const b = ev.target.closest('[data-res]'); if (!b) return;
@@ -135,13 +139,18 @@ async function buildApocalypse(center, name, forceOffline = false) {
     } catch { /* keep name */ }
   }
   placeName ||= 'your city';
+  let profile = basicProfile(placeName);
+  if (!world.offline) profile = await researchCity(center, placeName, world.pois, (t) => loading(t));
+  if (profile.city && profile.region) placeName = `${profile.city}, ${profile.region}`;
+  applyProfile(profile);
   const seed = newSeed();
   const st = world.stats;
   loading(`Found ${st.places} places, ${st.homes} homes and ${st.streets.toLocaleString()} street points.\nWriting the end of the world…`);
-  const apoc = genApocalypse(seed, center, placeName, world.pois);
+  const apoc = genApocalypse(seed, center, placeName, world.pois, profile);
   const rec = {
     seed, center, placeName, pois: world.pois, houses: world.houses, roadR: world.roadR,
-    offline: world.offline, stats: st, apoc, deaths: [], lives: 0, created: Date.now(),
+    offline: world.offline, stats: st, apoc, deaths: [], lives: 0, created: Date.now(), profile,
+    view3d: !!profile.view3d && !!world.roads,
   };
   saveRoads(seed, world.roads);
   store(K_APOC, rec);
@@ -149,6 +158,11 @@ async function buildApocalypse(center, name, forceOffline = false) {
   await new Promise((r) => setTimeout(r, 700));
   loading(null);
   charScreen(rec);
+}
+
+function applyProfile(prof) {
+  setLocale(NAME_POOLS[prof?.pool]);
+  setCurrency(prof);
 }
 
 function saveRoads(seed, raw) {
@@ -175,6 +189,7 @@ function choice(title, text, buttons) {
 
 // =================================================================== character
 function charScreen(rec) {
+  applyProfile(rec.profile);
   const st = { mode: 'given', runSeed: newSeed(), custom: { name: '', archetype: 'nurse', traits: [], bonus: {} } };
   const render = () => {
     const r = new RNG(st.runSeed);
@@ -203,7 +218,7 @@ function charScreen(rec) {
         <div class="card">${SKILL_KEYS.map((k) => `<div class="skill-mini" style="padding:4px 0">${SKILLS[k].icon} ${SKILLS[k].label} <span class="stepper" style="margin-left:auto"><button data-bonus="${k}" data-d="-1">−</button><b style="width:18px;text-align:center">${skills[k]}</b><button data-bonus="${k}" data-d="1">+</button></span></div>`).join('')}</div>`;
     }
     h += `<div class="card char-card">
-        <div class="char-top"><div class="avatar">${arch.icon}</div><div style="min-width:0"><div class="char-name">${esc(ch.name)}</div><div class="muted small">${esc(arch.label)} · ${ch.age} · $${money}${items ? ' · ' + items : ''}${arch.vehicle ? ' · 🚗' : ''}</div></div></div>
+        <div class="char-top"><div class="avatar">${arch.icon}</div><div style="min-width:0"><div class="char-name">${esc(ch.name)}</div><div class="muted small">${esc(arch.label)} · ${ch.age} · ${fmtMoney(money)}${items ? ' · ' + items : ''}${arch.vehicle ? ' · 🚗' : ''}</div></div></div>
         <div class="chips" style="margin-top:10px">${ch.traits.map((t) => `<span class="chip">${esc(TRAITS[t].label)}</span>`).join('')}</div>
         <div class="skill-grid">${SKILL_KEYS.map((k) => `<div class="skill-mini">${SKILLS[k].icon} ${SKILLS[k].label}${pips(Math.max(0, skills[k]))}</div>`).join('')}</div>
         <p class="story">${esc(ch.story)}</p>
@@ -274,7 +289,7 @@ async function beginRun(rec, st) {
   }
   const s = createRun({
     apoc: rec.apoc, apocPois: rec.pois, houses: all, home, neighbor, runSeed: st.runSeed, runNumber: rec.lives + 1,
-    custom: { character: ch, bonus: st.bonus }, echoes: rec.deaths,
+    custom: { character: ch, bonus: st.bonus }, echoes: rec.deaths, profile: rec.profile,
   });
   store(K_SAVE, s);
   loading(null);
@@ -294,6 +309,7 @@ function briefing(s, rec) {
       <div class="small muted">🏠 Safehouse: <b>${esc(s.home.address)}</b></div>
       ${rec.offline ? '<div class="tiny warn" style="margin-top:6px">⚠️ Generated map — places are not real.</div>' : `<div class="tiny dim" style="margin-top:6px">🛰️ Real map: ${rec.stats?.places || rec.pois.length} places · ${rec.stats?.homes || 0} homes · ${rec.stats?.streets ? 'every street mapped' : 'no street data'}</div>`}
     </div>
+    ${dossierHTML(rec)}
     <div class="card"><div class="sec" style="margin-top:0">Objectives</div>${objs.map((o) => `<div class="brief-obj"><span class="ico">${o.icon}</span><div><b class="small">${esc(o.title)}</b> <span class="tiny dim">${o.kind}</span><div class="tiny muted">${esc(o.desc)}</div></div></div>`).join('')}</div>
     <div class="card small muted">
       <b style="color:var(--text)">How to play</b><br>
@@ -308,15 +324,49 @@ function briefing(s, rec) {
   $('#b-go').addEventListener('click', () => startGame(s));
 }
 
+function dossierHTML(rec) {
+  const p = rec.profile;
+  if (!p || (!p.summary && !p.facts?.length)) return '';
+  const summary = p.summary ? p.summary.split('. ').slice(0, 3).join('. ').replace(/\.?$/, '.') : '';
+  return `<div class="card dossier"><div class="sec" style="margin-top:0">City dossier — ${esc(p.city || rec.placeName)}${p.country ? ', ' + esc(p.country) : ''}</div>
+    ${summary ? `<p>${esc(summary)}</p>` : ''}
+    ${p.facts?.length ? `<ul>${p.facts.slice(0, 7).map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
+    <div class="tiny dim" style="margin-top:6px">Outbreak tuned to the city: spread ×${(rec.apoc.intensity || 1).toFixed(2)}, emergency response ×${(rec.apoc.response || 1).toFixed(2)}${p.currency ? ` · prices in ${esc(p.currency)}` : ''}${p.sources?.length ? ` · sources: ${esc(p.sources.join(', '))}` : ''}</div>
+    ${rec.view3d ? '<div class="tiny warn" style="margin-top:4px">🏙️ This city plays in full 3D: buildings, traffic, people and lights.</div>' : ''}
+  </div>`;
+}
+
 // =================================================================== game
 async function startGame(s) {
   const rec = store(K_APOC);
   app.offline = !!rec?.offline;
+  applyProfile(rec?.profile);
   await ensureRoads(rec);
   app.s = s;
+  if (app.map) { app.map.destroy(); app.map = null; }
+  cancelAnimationFrame(app.raf);
+  app.city = null;
+  $('#map').className = '';
+  let use3d = !!rec?.view3d && !!getRoads() && webglAvailable();
+  if (use3d) {
+    try {
+      loading('Loading the 3D engine…');
+      await loadMapLibre();
+      const feats = await ensureBuildings(rec);
+      show('scr-game');
+      $('#map').classList.add('mode3d');
+      const lamps = makeLamps(getRoads(), rec.center, 1800);
+      app.map = new GameMap3D($('#map'), s, { onPlace: (id) => app.ui.openSheet('place', id), buildings: feats, lamps });
+      app.city = new CityLife(getRoads(), s, { pois: s.pois, taxiShare: rec.profile?.cc === 'co' ? 0.35 : 0.08 });
+      cityLoop();
+    } catch (e) {
+      console.error('3D failed, falling back to 2D', e);
+      use3d = false;
+    }
+    loading(null);
+  }
   show('scr-game');
-  if (app.map) app.map.destroy();
-  app.map = new GameMap($('#map'), s, { onPlace: (id) => app.ui.openSheet('place', id) });
+  if (!use3d) app.map = new GameMap($('#map'), s, { onPlace: (id) => app.ui.openSheet('place', id) });
   if (!app.ui) app.ui = new GameUI(app);
   app.ui.closeSheet();
   const note = $('#offline-note');
@@ -327,6 +377,43 @@ async function startGame(s) {
   app.ui.renderHUD();
   requestAnimationFrame(() => app.map.invalidate());
   loop();
+}
+
+async function ensureBuildings(rec) {
+  if (app.buildings?.seed === rec.seed) return app.buildings.feats;
+  const R = getRoads();
+  let real = [];
+  try {
+    const j = await loadBuildingFootprints(rec.center, 1500, (t) => loading(t));
+    real = parseBuildings(j, rec.center);
+  } catch (e) { console.warn('building footprints unavailable', e); }
+  loading(`Raising the city: ${real.length.toLocaleString()} mapped buildings, filling the gaps along the streets…`);
+  await new Promise((r) => setTimeout(r, 30));
+  const gen = infillBuildings(R, real, rec.center, 1500, rec.pois, Math.max(1500, 9000 - real.length));
+  const feats = real.concat(gen);
+  app.buildings = { seed: rec.seed, feats, real: real.length, gen: gen.length };
+  return feats;
+}
+
+/** Animation loop for the 3D city's people and traffic (~20 fps). */
+function cityLoop() {
+  let last = performance.now(), acc = 0, blinkT = 0, blink = false;
+  const frame = (now) => {
+    app.raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.25, (now - last) / 1000);
+    last = now;
+    acc += dt; blinkT += dt;
+    if (acc < 0.05) return;
+    const s = app.s;
+    if (!s || !app.city || !app.map?.ready) { acc = 0; return; }
+    const running = !s.paused && !app.ui?.modalEv && !s.events.length && !s.over;
+    const mul = running ? Math.max(0.4, Math.min(2.5, Math.sqrt(s.speed / 4))) : 0;
+    if (blinkT > 0.35) { blinkT = 0; blink = !blink; }
+    app.city.update(acc, s, mul, app.map.cameraCenter());
+    app.map.renderAgents(app.city, blink);
+    acc = 0;
+  };
+  app.raf = requestAnimationFrame(frame);
 }
 
 async function ensureRoads(rec) {
@@ -378,6 +465,7 @@ function loop() {
 
 function endRun(s) {
   clearInterval(app.timer);
+  cancelAnimationFrame(app.raf);
   const rec = store(K_APOC);
   if (rec && rec.seed === s.apoc.seed) {
     rec.lives = (rec.lives || 0) + (s.over.win ? 0 : 1);

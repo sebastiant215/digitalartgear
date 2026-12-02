@@ -48,8 +48,8 @@ export function getGPS() {
   });
 }
 
-export async function searchPlace(q) {
-  const url = `${NOMINATIM}/search?format=jsonv2&limit=6&addressdetails=1&q=${encodeURIComponent(q)}`;
+export async function searchPlace(q, cc = '') {
+  const url = `${NOMINATIM}/search?format=jsonv2&limit=6&addressdetails=1&q=${encodeURIComponent(q)}${cc ? `&countrycodes=${cc}` : ''}`;
   const data = await fetchJSON(url, { headers: { 'Accept-Language': navigator.language || 'en' } });
   return data.map((d) => ({ name: d.display_name, lat: +d.lat, lng: +d.lon }));
 }
@@ -296,4 +296,10 @@ export function offlineWorld(center) {
 export async function loadRoads(center, r, onStatus = () => {}) {
   const rj = await overpass(roadsQuery(center, r), 100000, (h) => onStatus(`Re-mapping streets…\n(${h})`));
   return rawFromOverpass(rj);
+}
+
+/** Building footprints (with tags) for the 3D city view. */
+export async function loadBuildingFootprints(center, r, onStatus = () => {}) {
+  const q = `[out:json][timeout:90];way(around:${r},${center.lat},${center.lng})["building"];out tags geom qt 30000;`;
+  return overpass(q, 100000, (h, round) => onStatus(`Raising ${round ? 'the city (retrying)' : 'the city'}: downloading building footprints…\n(${h})`));
 }
