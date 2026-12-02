@@ -1,0 +1,16 @@
+{
+  "name": "Zero Hour",
+  "short_name": "Zero Hour",
+  "description": "Real-time zombie outbreak survival on the real map around you.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#0c0e0d",
+  "theme_color": "#0c0e0d",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

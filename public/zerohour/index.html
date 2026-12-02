@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0c0e0d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="Zero Hour — a real-time zombie outbreak survival sim set on the real satellite map around you.">
+  <title>Zero Hour</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=Special+Elite&display=swap">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <section id="scr-title" class="screen active"></section>
+  <section id="scr-loc" class="screen"></section>
+  <section id="scr-char" class="screen"></section>
+  <section id="scr-brief" class="screen"></section>
+  <section id="scr-game" class="screen">
+    <header id="hud">
+      <div class="hud-row1">
+        <div id="clock"><b id="clk-day">DAY 1</b><span id="clk-time">07:00</span></div>
+        <div id="phase-chip"></div>
+        <div id="speed"></div>
+      </div>
+      <div id="stats"></div>
+    </header>
+    <div id="map"></div>
+    <div class="map-fab">
+      <button id="fab-me" aria-label="Center on me">🎯</button>
+      <button id="fab-home" aria-label="Center on safehouse">🏠</button>
+      <button id="fab-fit" aria-label="Show whole area">🗺️</button>
+    </div>
+    <div id="offline-note" class="hidden"></div>
+    <div id="toasts"></div>
+    <div id="activity"></div>
+    <div id="sheet">
+      <div class="sheet-grab"><i></i></div>
+      <div class="sheet-head"><h2 id="sheet-title"></h2><button class="x" id="sheet-close" aria-label="Close">✕</button></div>
+      <div class="sheet-tabs" id="sheet-tabs"></div>
+      <div class="sheet-body" id="sheet-body"></div>
+    </div>
+    <nav id="nav">
+      <button data-nav="plan"><span class="ni">📋</span><span class="nl">Plan</span></button>
+      <button data-nav="journal"><span class="ni">📓</span><span class="nl">Journal</span></button>
+      <button data-nav="base"><span class="ni">🏠</span><span class="nl">Safehouse</span></button>
+      <button data-nav="goals"><span class="ni">🎯</span><span class="nl">Objectives</span></button>
+    </nav>
+  </section>
+  <section id="scr-end" class="screen"></section>
+  <div id="modal" class="modal hidden"><div class="modal-card" id="modal-card"></div></div>
+  <div id="loading" class="loading hidden"><div class="spinner"></div><div id="loading-text">Loading…</div></div>
+</div>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
